@@ -1,0 +1,23 @@
+{
+  "name": "ati-dcc-standard-system",
+  "version": "1.1.0",
+  "private": true,
+  "description": "ATi-DCC & Standard System — ระบบควบคุมเอกสาร (Cloud Run + Google Sheets)",
+  "main": "server/index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node build.js",
+    "start": "node server/index.js",
+    "test": "node build.js && node test/core.test.js && node test/server.test.js",
+    "dev": "node build.js && node test/dev-server.js"
+  },
+  "dependencies": {
+    "@googleapis/drive": "8.16.0",
+    "@googleapis/sheets": "9.8.0",
+    "express": "4.22.3",
+    "google-auth-library": "9.15.1",
+    "nodemailer": "6.10.1"
+  }
+}

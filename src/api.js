@@ -1,0 +1,37 @@
+/** ATi-DCC — API client: เรียกเซิร์ฟเวอร์ Cloud Run (/api) หรือ adapter เดโม */
+var API = (function () {
+  'use strict';
+  var cfg = window.DCC_CONFIG || {};
+  var mode = cfg.MODE === 'http' ? 'http' : 'demo';
+  var demo = mode === 'demo';
+  var mockDb = null;
+  var TOKEN_KEY = 'ati-dcc-token';
+  var memToken = '';
+
+  function getToken() { try { return localStorage.getItem(TOKEN_KEY) || memToken; } catch (e) { return memToken; } }
+  function setToken(t) { memToken = t || ''; try { if (t) localStorage.setItem(TOKEN_KEY, t); else localStorage.removeItem(TOKEN_KEY); } catch (e) { } }
+
+  function call(action, payload) {
+    var req = { action: action, payload: payload || {}, token: getToken() };
+    if (demo) {
+      if (!mockDb) mockDb = DCCMock.createDb();
+      if (action === 'importMasterList') return Promise.resolve({ ok: false, error: 'โหมดเดโมนำเข้าจาก Google Sheets ไม่ได้' });
+      return new Promise(function (resolve) {
+        setTimeout(function () { resolve(JSON.parse(JSON.stringify(DCC.handle(req, mockDb)))); }, 80);
+      });
+    }
+    return fetch('api', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req), credentials: 'same-origin'
+    }).then(function (r) {
+      if (!r.ok) throw new Error('เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ (' + r.status + ')');
+      return r.json();
+    }).catch(function (e) {
+      return { ok: false, error: /^เชื่อมต่อ/.test(e.message || '') ? e.message : 'เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ ตรวจสอบอินเทอร์เน็ต' };
+    });
+  }
+
+  return {
+    call: call, demo: demo, mode: mode, getToken: getToken, setToken: setToken,
+    resetDemo: function () { if (window.DCCMock) DCCMock.reset(); mockDb = null; setToken(''); }
+  };
+})();
