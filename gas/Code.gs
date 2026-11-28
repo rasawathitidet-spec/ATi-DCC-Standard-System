@@ -24,15 +24,15 @@ function doPost(e) {
   return ContentService.createTextOutput(JSON.stringify(res)).setMimeType(ContentService.MimeType.JSON);
 }
 
-var LOGIN_MAX_FAILS = 5;       // ใส่ PIN ผิดได้กี่ครั้ง
+var LOGIN_MAX_FAILS = 5;       // ใส่รหัสผ่านผิดได้กี่ครั้ง
 var LOGIN_LOCK_SECONDS = 900;  // ล็อก 15 นาที
 
 function handleRequest_(req) {
   req = req || {};
   var cache = CacheService.getScriptCache();
-  var failKey = req.action === 'login' ? 'fail:' + String((req.payload || {}).empCode || '').toLowerCase() : '';
+  var failKey = req.action === 'login' ? 'fail:' + String((req.payload || {}).username || '').toLowerCase() : '';
   if (failKey && Number(cache.get(failKey) || 0) >= LOGIN_MAX_FAILS) {
-    return { ok: false, error: 'ใส่ PIN ผิดเกิน ' + LOGIN_MAX_FAILS + ' ครั้ง กรุณารอ 15 นาที หรือติดต่อ DCC' };
+    return { ok: false, error: 'ใส่รหัสผ่านผิดเกิน ' + LOGIN_MAX_FAILS + ' ครั้ง กรุณารอ 15 นาที หรือติดต่อ DCC' };
   }
   var write = !DCC.isRead(req.action);
   var lock = null;
@@ -45,7 +45,7 @@ function handleRequest_(req) {
     var res = DCC.handle(req, SheetDb.open());
     if (failKey) {
       if (res.ok) cache.remove(failKey);
-      else cache.put(failKey, String(Number(cache.get(failKey) || 0) + 1), LOGIN_LOCK_SECONDS);
+      else if (res.loginFailed) { cache.put(failKey, String(Number(cache.get(failKey) || 0) + 1), LOGIN_LOCK_SECONDS); Utilities.sleep(500); } // ชะลอการเดารหัสผ่าน
     }
     return res;
   } catch (err) {
@@ -61,5 +61,5 @@ function importAction_(token) {
   var me = DCC.handle({ action: 'me', token: token }, db);
   if (!me.ok) return me;
   if (me.data.role !== 'admin') return { ok: false, error: 'เฉพาะผู้ควบคุมเอกสาร (DCC) เท่านั้น' };
-  return { ok: true, data: importMasterList_(me.data.empCode) };
+  return { ok: true, data: importMasterList_(me.data.username) };
 }

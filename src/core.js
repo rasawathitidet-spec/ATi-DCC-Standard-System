@@ -25,10 +25,10 @@
 var DCC = (function () {
   'use strict';
 
-  var VERSION = '1.0.0';
+  var VERSION = '1.2.0';
 
   var TABLES = {
-    Users: ['id', 'empCode', 'name', 'email', 'dept', 'role', 'pinHash', 'active', 'createdAt'],
+    Users: ['id', 'username', 'name', 'email', 'dept', 'role', 'empCode', 'passwordHash', 'salt', 'forceChange', 'active', 'createdAt'],
     Departments: ['code', 'nameTh', 'nameEn'],
     DocTypes: ['code', 'nameTh', 'nameEn', 'reviewMonths', 'retentionYears', 'reviewerRole', 'approverRole'],
     Documents: ['id', 'docNo', 'title', 'type', 'dept', 'owner', 'currentRev', 'status', 'effectiveDate',
@@ -70,7 +70,8 @@ var DCC = (function () {
   var SYMBOLS = ['●', '◐', '-'];
   var CYCLES = [0, 12, 24, 36, 48, 60];
 
-  var READ_ACTIONS = ['ping', 'me', 'bootstrap', 'dashboard', 'listDocuments', 'getDocument', 'listDARs',
+  var SESSION_SECONDS = 6 * 60 * 60; // 6 ชั่วโมง ต่ออายุทุกครั้งที่ใช้งาน (เหมือนระบบ Training)
+  var READ_ACTIONS = ['ping', 'me', 'bootstrap', 'listEmployees', 'dashboard', 'listDocuments', 'getDocument', 'listDARs',
     'getDAR', 'listDistribution', 'listLogs', 'listTraining', 'getFile'];
 
   // ---------------------------------------------------------------- helpers
@@ -134,7 +135,7 @@ var DCC = (function () {
 
   function roleOf(u) { return u.role === 'approver' ? 'qmr' : u.role; } // รองรับข้อมูลเดโมรุ่นเก่า
   function publicUser(u) {
-    return { id: u.id, empCode: u.empCode, name: u.name, email: u.email, dept: u.dept, role: roleOf(u), active: u.active };
+    return { id: u.id, username: u.username, name: u.name, email: u.email, dept: u.dept, role: roleOf(u), empCode: u.empCode || '', active: u.active, forcePasswordChange: u.forceChange === 'Y' };
   }
   function isAdmin(u) { return roleOf(u) === 'admin'; }
   function isTop(u) { var r = roleOf(u); return r === 'admin' || r === 'qmr' || r === 'md'; }
@@ -144,7 +145,7 @@ var DCC = (function () {
   function needAdmin(ctx) { if (!isAdmin(ctx.user)) throw UserError('เฉพาะผู้ควบคุมเอกสาร (DCC) เท่านั้น'); }
 
   function log(ctx, action, ref, detail) {
-    ctx.db.insert('Logs', { ts: nowIso(ctx.db), user: ctx.user ? ctx.user.empCode : '', action: action, ref: ref || '', detail: detail || '' });
+    ctx.db.insert('Logs', { ts: nowIso(ctx.db), user: ctx.user ? ctx.user.username : '', action: action, ref: ref || '', detail: detail || '' });
   }
 
   function usersBy(db, fn) { return where(db, 'Users', function (u) { return u.active !== 'N' && fn(u); }); }
@@ -213,22 +214,50 @@ var DCC = (function () {
     return ctx.db.saveFile(name, file.mime || 'application/octet-stream', file.data);
   }
 
-  // ---------------------------------------------------------------- auth
+  // ---------------------------------------------------------------- auth (ชื่อผู้ใช้ + รหัสผ่าน แบบเดียวกับระบบ ATi Training)
+  function checkPassword(pw) {
+    pw = String(pw || '');
+    if (pw.length < 8) return 'รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร';
+    if (!/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) return 'รหัสผ่านต้องมีทั้งตัวอักษรและตัวเลข';
+    return '';
+  }
+  function hashPw(db, pw, salt) { return db.hash(String(pw == null ? '' : pw) + String(salt == null ? '' : salt)); }
+  function findByUsername(db, name) {
+    name = str(name).toLowerCase();
+    if (!name) return null;
+    return db.all('Users').filter(function (x) { return String(x.username).toLowerCase() === name; })[0] || null;
+  }
+  /** session: CacheService ใน Apps Script (db.sessions) หรือตาราง Sessions (เดโม) — 6 ชั่วโมงแบบต่ออายุ */
+  function sessionPut(db, token, userId) {
+    if (db.sessions) return db.sessions.put(token, userId, SESSION_SECONDS);
+    db.insert('Sessions', { token: token, userId: userId, expires: new Date(db.now().getTime() + SESSION_SECONDS * 1000).toISOString() });
+  }
+  function sessionGet(db, token) {
+    if (!token) return '';
+    if (db.sessions) { var id = db.sessions.get(token); if (id) db.sessions.put(token, id, SESSION_SECONDS); return id || ''; }
+    var s = find(db, 'Sessions', 'token', token);
+    return s && new Date(s.expires) > db.now() ? s.userId : '';
+  }
+  function sessionEnd(db, token) {
+    if (!token) return;
+    if (db.sessions) return db.sessions.remove(token);
+    db.update('Sessions', 'token', token, { expires: nowIso(db) });
+  }
   function login(db, p) {
-    var code = str(p.empCode), pin = str(p.pin);
-    var u = find(db, 'Users', 'empCode', code);
-    if (!u || u.active === 'N' || u.pinHash !== db.hash(code + ':' + pin)) throw UserError('รหัสพนักงานหรือ PIN ไม่ถูกต้อง');
+    var u = findByUsername(db, p.username);
+    if (!u || u.active === 'N' || hashPw(db, p.password, u.salt) !== u.passwordHash) {
+      var e = UserError('ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง'); e.loginFailed = true; throw e;
+    }
     var token = db.uuid();
-    var exp = new Date(db.now().getTime() + Number(db.sessionHours || 12) * 3600000).toISOString();
-    db.insert('Sessions', { token: token, userId: u.id, expires: exp });
-    log({ db: db, user: u }, 'LOGIN', u.empCode, '');
-    return { token: token, user: publicUser(u) };
+    sessionPut(db, token, u.id);
+    log({ db: db, user: u }, 'LOGIN', u.username, '');
+    return { token: token, user: publicUser(u), forcePasswordChange: u.forceChange === 'Y' };
   }
   function auth(db, token) {
-    var s = token ? find(db, 'Sessions', 'token', token) : null;
-    if (!s || new Date(s.expires) <= db.now()) throw UserError('SESSION_EXPIRED');
-    var u = find(db, 'Users', 'id', s.userId);
-    if (!u || u.active === 'N') throw UserError('SESSION_EXPIRED');
+    var id = sessionGet(db, token);
+    if (!id) throw UserError('SESSION_EXPIRED');
+    var u = find(db, 'Users', 'id', id);
+    if (!u || u.active === 'N') { sessionEnd(db, token); throw UserError('SESSION_EXPIRED'); }
     return u;
   }
 
@@ -240,7 +269,7 @@ var DCC = (function () {
       var row = {
         id: db.uuid(), docId: doc.id, docNo: doc.docNo, rev: doc.currentRev, copyNo: 'C' + pad(n, 2),
         dept: dept, holder: holder || '', symbol: symbol || '●', copyType: copyType || 'CONTROLLED',
-        issuedDate: ctx.today, issuedBy: ctx.user.empCode,
+        issuedDate: ctx.today, issuedBy: ctx.user.username,
         status: 'ISSUED', recalledDate: '', recalledBy: '', note: note || ''
       };
       db.insert('Distribution', row);
@@ -266,10 +295,7 @@ var DCC = (function () {
 
   A.me = function (ctx) { return publicUser(ctx.user); };
 
-  A.logout = function (ctx, p, token) {
-    ctx.db.update('Sessions', 'token', token, { expires: nowIso(ctx.db) });
-    return true;
-  };
+  A.logout = function (ctx, p, token) { sessionEnd(ctx.db, token); return true; };
 
   A.bootstrap = function (ctx) {
     var admin = isAdmin(ctx.user);
@@ -314,7 +340,7 @@ var DCC = (function () {
     var db = ctx.db, u = ctx.user;
     var s = computeSummary(db, ctx.today);
     var myActions = s.openDars.filter(function (d) { var f = darFlags(db, u, d); return f.canReview || f.canApprove; }).map(copy);
-    var myOpen = s.openDars.concat(s.pendingTraining).filter(function (d) { return d.requester === u.empCode; }).map(copy);
+    var myOpen = s.openDars.concat(s.pendingTraining).filter(function (d) { return d.requester === u.username; }).map(copy);
     var myTraining = trainingFor(db, u);
     var byDept = {}, byType = {};
     s.active.forEach(function (d) { byDept[d.dept] = (byDept[d.dept] || 0) + 1; byType[d.type] = (byType[d.type] || 0) + 1; });
@@ -356,7 +382,7 @@ var DCC = (function () {
     return {
       doc: d, revisions: revs, distribution: dist, dars: dars, reviews: reviews,
       perms: {
-        canMarkReviewed: doc.status === 'ACTIVE' && (isAdmin(u) || doc.owner === u.empCode || canReview(u, doc.dept)),
+        canMarkReviewed: doc.status === 'ACTIVE' && (isAdmin(u) || doc.owner === u.username || canReview(u, doc.dept)),
         canRequest: doc.status === 'ACTIVE' && !dars.some(isOpenDar),
         isAdmin: isAdmin(u)
       }
@@ -379,7 +405,7 @@ var DCC = (function () {
       var dar = find(db, 'DARs', 'fileId', id);
       if (dar) {
         var st = stepsOf(db, dar.type);
-        ok = isTop(u) || dar.requester === u.empCode || hasStep(u, st.review, dar.dept) || hasStep(u, st.approve, dar.dept) || isDeptHead(u, dar.dept);
+        ok = isTop(u) || dar.requester === u.username || hasStep(u, st.review, dar.dept) || hasStep(u, st.approve, dar.dept) || isDeptHead(u, dar.dept);
       }
     }
     if (!ok) throw UserError('คุณไม่มีสิทธิ์เปิดไฟล์นี้ (ตามชั้นความลับของเอกสาร)');
@@ -395,7 +421,7 @@ var DCC = (function () {
       id: db.uuid(), reqType: t, reason: required(p.reason, 'เหตุผลของคำขอ'), changeDesc: str(p.changeDesc),
       effectiveDate: str(p.effectiveDate) ? isoDate(p.effectiveDate, 'วันที่ต้องการให้มีผล') : '', distributeTo: listParam(p.distributeTo).join(','),
       trainingRequired: t === 'CANCEL' ? 'N' : (str(p.trainingRequired) === 'N' ? 'N' : 'Y'),
-      requester: u.empCode, requesterName: u.name, requestDate: ctx.today, status: 'PENDING_REVIEW',
+      requester: u.username, requesterName: u.name, requestDate: ctx.today, status: 'PENDING_REVIEW',
       reviewer: '', reviewDate: '', reviewComment: '', approver: '', approveDate: '', approveComment: '', releasedDate: '', resultRev: '',
       docId: '', docNo: '', fileUrl: '', fileId: '', updatedAt: nowIso(db)
     };
@@ -465,13 +491,13 @@ var DCC = (function () {
     var reject = p.decision === 'reject';
     if (reject && !comment) throw UserError('กรุณาระบุเหตุผลที่ไม่อนุมัติ');
     var patch = {
-      status: reject ? 'REJECTED' : 'PENDING_APPROVAL', reviewer: u.empCode, reviewDate: ctx.today,
+      status: reject ? 'REJECTED' : 'PENDING_APPROVAL', reviewer: u.username, reviewDate: ctx.today,
       reviewComment: comment, updatedAt: nowIso(db)
     };
     if (!reject && p.confidentiality) patch.confidentiality = conf(p.confidentiality, d.confidentiality);
     db.update('DARs', 'id', d.id, patch);
     log(ctx, reject ? 'DAR_REVIEW_REJECT' : 'DAR_REVIEW_PASS', d.darNo, comment);
-    var requester = usersBy(db, function (x) { return x.empCode === d.requester; });
+    var requester = usersBy(db, function (x) { return x.username === d.requester; });
     if (reject) notify(ctx, requester, 'คำขอ ' + d.darNo + ' ไม่ผ่านการตรวจสอบ', ['เหตุผล: ' + comment], '#/dar/' + d.id);
     else notify(ctx, stepUsers(db, st.approve, d.dept), 'คำขอ ' + d.darNo + ' รออนุมัติ',
       ['ตรวจสอบแล้ว รอ' + STEP_ROLES[st.approve] + 'อนุมัติ', 'เอกสาร: ' + (d.docNo ? d.docNo + ' ' : '') + d.title], '#/dar/' + d.id);
@@ -484,7 +510,7 @@ var DCC = (function () {
     var eff = d.effectiveDate && d.effectiveDate > ctx.today ? d.effectiveDate : ctx.today;
     var depts = splitList(d.distributeTo);
     var doc, rev, newDocId = d.docId, newDocNo = d.docNo;
-    var approvedBy = d.approver || ctx.user.empCode;
+    var approvedBy = d.approver || ctx.user.username;
 
     if (d.reqType === 'NEW') {
       var prefix = d.type + '-' + d.dept + '-', max = 0;
@@ -537,7 +563,7 @@ var DCC = (function () {
     });
     var msg = d.reqType === 'CANCEL' ? 'ยกเลิกเอกสาร ' + newDocNo + ' แล้ว — โปรดเรียกคืนสำเนาควบคุมทั้งหมด'
       : 'ประกาศใช้ ' + newDocNo + ' Rev.' + rev + ' วันที่มีผล ' + eff;
-    var requester = usersBy(db, function (x) { return x.empCode === d.requester; });
+    var requester = usersBy(db, function (x) { return x.username === d.requester; });
     notify(ctx, requester.concat(admins(db)), 'คำขอ ' + d.darNo + ' — ' + (d.reqType === 'CANCEL' ? 'ยกเลิกเอกสารแล้ว' : 'ประกาศใช้แล้ว'),
       [msg, 'เอกสาร: ' + d.title], '#/doc/' + newDocId);
     return { docId: newDocId, docNo: newDocNo, rev: rev, eff: eff };
@@ -550,16 +576,16 @@ var DCC = (function () {
     var st = stepsOf(db, d.type);
     if (!canStep(db, u, st.approve, d.dept)) throw UserError('การอนุมัติเอกสารประเภท ' + d.type + ' ต้องเป็น' + STEP_ROLES[st.approve]);
     var comment = str(p.comment);
-    var requester = usersBy(db, function (x) { return x.empCode === d.requester; });
+    var requester = usersBy(db, function (x) { return x.username === d.requester; });
     if (p.decision === 'reject') {
       if (!comment) throw UserError('กรุณาระบุเหตุผลที่ไม่อนุมัติ');
-      db.update('DARs', 'id', d.id, { status: 'REJECTED', approver: u.empCode, approveDate: ctx.today, approveComment: comment, updatedAt: nowIso(db) });
+      db.update('DARs', 'id', d.id, { status: 'REJECTED', approver: u.username, approveDate: ctx.today, approveComment: comment, updatedAt: nowIso(db) });
       log(ctx, 'DAR_REJECT', d.darNo, comment);
       notify(ctx, requester, 'คำขอ ' + d.darNo + ' ไม่ได้รับการอนุมัติ', ['เหตุผล: ' + comment], '#/dar/' + d.id);
       return A.getDAR(ctx, { id: d.id });
     }
     var training = d.reqType !== 'CANCEL' && (p.trainingRequired ? str(p.trainingRequired) !== 'N' : d.trainingRequired !== 'N');
-    db.update('DARs', 'id', d.id, { approver: u.empCode, approveDate: ctx.today, approveComment: comment, trainingRequired: training ? 'Y' : 'N', updatedAt: nowIso(db) });
+    db.update('DARs', 'id', d.id, { approver: u.username, approveDate: ctx.today, approveComment: comment, trainingRequired: training ? 'Y' : 'N', updatedAt: nowIso(db) });
     d = find(db, 'DARs', 'id', d.id);
 
     if (training) {
@@ -606,7 +632,7 @@ var DCC = (function () {
     if (!(isAdmin(u) || isDeptHead(u, t.dept))) throw UserError('เฉพาะหัวหน้าแผนก ' + t.dept + ' หรือ DCC');
     var ref = str(p.ref), note = str(p.note);
     if (!ref && !note) throw UserError('กรุณาระบุเลขที่บันทึกการอบรม หรือหมายเหตุ');
-    db.update('TrainingTasks', 'id', t.id, { status: 'DONE', completedDate: str(p.date) || ctx.today, completedBy: u.empCode, ref: ref, note: note });
+    db.update('TrainingTasks', 'id', t.id, { status: 'DONE', completedDate: str(p.date) || ctx.today, completedBy: u.username, ref: ref, note: note });
     log(ctx, 'TRAINING_DONE', t.darNo, t.dept + (ref ? ' · ' + ref : ''));
     var d = find(db, 'DARs', 'id', t.darId);
     var released = null;
@@ -656,7 +682,7 @@ var DCC = (function () {
     needAdmin(ctx);
     var x = find(ctx.db, 'Distribution', 'id', p.id);
     if (!x || x.status === 'RECALLED') throw UserError('สำเนานี้ถูกเรียกคืนแล้ว');
-    ctx.db.update('Distribution', 'id', x.id, { status: 'RECALLED', recalledDate: ctx.today, recalledBy: ctx.user.empCode, note: str(p.note) || x.note });
+    ctx.db.update('Distribution', 'id', x.id, { status: 'RECALLED', recalledDate: ctx.today, recalledBy: ctx.user.username, note: str(p.note) || x.note });
     log(ctx, 'COPY_RECALL', x.docNo, 'Rev.' + x.rev + ' ' + x.copyNo + ' ← ' + x.dept);
     return true;
   };
@@ -666,12 +692,12 @@ var DCC = (function () {
     var db = ctx.db, u = ctx.user;
     var doc = find(db, 'Documents', 'id', p.docId);
     if (!doc || doc.status !== 'ACTIVE') throw UserError('ไม่พบเอกสารที่ใช้งานอยู่');
-    if (!(isAdmin(u) || doc.owner === u.empCode || canReview(u, doc.dept))) throw UserError('คุณไม่มีสิทธิ์ยืนยันการทบทวนเอกสารนี้');
+    if (!(isAdmin(u) || doc.owner === u.username || canReview(u, doc.dept))) throw UserError('คุณไม่มีสิทธิ์ยืนยันการทบทวนเอกสารนี้');
     var next = nextReview(ctx.today, doc.reviewMonths);
     db.update('Documents', 'id', doc.id, { nextReviewDate: next, updatedAt: nowIso(db) });
     db.insert('DocReviews', {
       id: db.uuid(), docId: doc.id, docNo: doc.docNo, rev: doc.currentRev, reviewDate: ctx.today, result: 'NO_CHANGE',
-      note: str(p.note), reviewer: u.empCode, nextReviewDate: next, createdAt: nowIso(db)
+      note: str(p.note), reviewer: u.username, nextReviewDate: next, createdAt: nowIso(db)
     });
     log(ctx, 'DOC_REVIEWED', doc.docNo, 'ทบทวนแล้ว ไม่มีการเปลี่ยนแปลง' + (str(p.note) ? ' — ' + str(p.note) : '') + (next ? ' | รอบถัดไป ' + next : ''));
     return { nextReviewDate: next };
@@ -692,7 +718,7 @@ var DCC = (function () {
     var f = saveUpload(ctx, p.file, docNo + '_Rev' + rev);
     var doc = {
       id: db.uuid(), docNo: docNo, title: required(p.title, 'ชื่อเอกสาร'), type: type, dept: dept,
-      owner: str(p.owner) || ctx.user.empCode, currentRev: rev, status: 'ACTIVE', effectiveDate: eff,
+      owner: str(p.owner) || ctx.user.username, currentRev: rev, status: 'ACTIVE', effectiveDate: eff,
       reviewMonths: String(rm), nextReviewDate: rm ? (str(p.nextReviewDate) ? isoDate(p.nextReviewDate, 'วันทบทวนครั้งถัดไป') : nextReview(eff, rm)) : '',
       retentionYears: String(p.retentionYears || dt.retentionYears || 3), obsoleteDate: '',
       confidentiality: conf(p.confidentiality, 'B'), source: str(p.source),
@@ -701,7 +727,7 @@ var DCC = (function () {
     db.insert('Documents', doc);
     db.insert('Revisions', {
       id: db.uuid(), docId: doc.id, docNo: docNo, rev: rev, effectiveDate: eff, changeDesc: 'ลงทะเบียนเอกสารเดิมเข้าระบบ DCC',
-      darNo: '', fileUrl: f.url, fileId: f.id, status: 'CURRENT', approvedBy: ctx.user.empCode, obsoleteDate: '', createdAt: nowIso(db)
+      darNo: '', fileUrl: f.url, fileId: f.id, status: 'CURRENT', approvedBy: ctx.user.username, obsoleteDate: '', createdAt: nowIso(db)
     });
     var depts = listParam(p.distributeTo);
     if (depts.length) issueCopies(ctx, doc, depts, '', '', SYMBOLS.indexOf(str(p.symbol)) >= 0 ? str(p.symbol) : '●');
@@ -754,33 +780,70 @@ var DCC = (function () {
 
   A.listLogs = function (ctx) { needAdmin(ctx); return ctx.db.all('Logs').slice(-300).reverse().map(copy); };
 
+  function activeAdmins(db, exceptId) {
+    return db.all('Users').filter(function (x) { return x.id !== exceptId && x.active !== 'N' && roleOf(x) === 'admin'; }).length;
+  }
   A.saveUser = function (ctx, p) {
     needAdmin(ctx);
     var db = ctx.db;
-    var empCode = required(p.empCode, 'รหัสพนักงาน');
+    var username = str(p.username);
+    if (!/^[A-Za-z0-9._-]{3,30}$/.test(username)) throw UserError('ชื่อผู้ใช้ต้องเป็นภาษาอังกฤษหรือตัวเลข 3–30 ตัว');
     var role = str(p.role) || 'user';
     if (!ROLES[role]) throw UserError('บทบาทไม่ถูกต้อง');
-    var dup = find(db, 'Users', 'empCode', empCode);
-    var pin = str(p.pin);
-    if (pin && !/^\d{4,8}$/.test(pin)) throw UserError('PIN ต้องเป็นตัวเลข 4–8 หลัก');
-    var data = { empCode: empCode, name: required(p.name, 'ชื่อ-สกุล'), email: str(p.email), dept: required(p.dept, 'แผนก'), role: role, active: p.active === 'N' ? 'N' : 'Y' };
+    var dup = findByUsername(db, username);
+    var data = {
+      username: username, name: required(p.name, 'ชื่อ-สกุล'), email: str(p.email), dept: required(p.dept, 'แผนก'),
+      role: role, empCode: str(p.empCode), active: p.active === 'N' ? 'N' : 'Y'
+    };
     if (p.id) {
       var u = find(db, 'Users', 'id', p.id);
       if (!u) throw UserError('ไม่พบผู้ใช้');
-      if (dup && dup.id !== u.id) throw UserError('รหัสพนักงานซ้ำ');
+      if (dup && dup.id !== u.id) throw UserError('ชื่อผู้ใช้ ' + username + ' มีอยู่แล้ว');
       if (u.id === ctx.user.id && (data.active === 'N' || data.role !== 'admin')) throw UserError('ไม่สามารถลดสิทธิ์หรือปิดบัญชีของตัวเองได้');
-      if (pin) data.pinHash = db.hash(empCode + ':' + pin);
-      else if (u.empCode !== empCode) throw UserError('เปลี่ยนรหัสพนักงานต้องตั้ง PIN ใหม่ด้วย');
+      if ((data.active === 'N' || data.role !== 'admin') && roleOf(u) === 'admin' && !activeAdmins(db, u.id)) throw UserError('ต้องมีผู้ดูแลระบบ (DCC) ที่ใช้งานได้อย่างน้อย 1 คน');
+      if (u.username !== username && db.all('Logs').some(function (l) { return l.user === u.username && l.action !== 'LOGIN'; })) throw UserError('ผู้ใช้นี้มีประวัติการทำงานในระบบแล้ว เปลี่ยนชื่อผู้ใช้ไม่ได้');
       db.update('Users', 'id', u.id, data);
-      log(ctx, 'USER_UPDATE', empCode, data.role + (data.active === 'N' ? ' (ปิดใช้งาน)' : ''));
-    } else {
-      if (dup) throw UserError('รหัสพนักงานซ้ำ');
-      if (!pin) throw UserError('กรุณาตั้ง PIN เริ่มต้น');
-      data.id = db.uuid(); data.pinHash = db.hash(empCode + ':' + pin); data.createdAt = nowIso(db);
-      db.insert('Users', data);
-      log(ctx, 'USER_CREATE', empCode, data.role);
+      log(ctx, 'USER_UPDATE', username, data.role + (data.active === 'N' ? ' (ปิดใช้งาน)' : ''));
+      return { message: 'บันทึกผู้ใช้ ' + username + ' แล้ว' };
     }
+    if (dup) throw UserError('ชื่อผู้ใช้ ' + username + ' มีอยู่แล้ว');
+    var err = checkPassword(p.tempPassword);
+    if (err) throw UserError(err);
+    var salt = db.uuid();
+    data.id = db.uuid(); data.passwordHash = hashPw(db, p.tempPassword, salt); data.salt = salt; data.forceChange = 'Y'; data.createdAt = nowIso(db);
+    db.insert('Users', data);
+    log(ctx, 'USER_CREATE', username, data.role);
+    return { message: 'เพิ่มผู้ใช้ ' + username + ' แล้ว (ต้องเปลี่ยนรหัสผ่านเมื่อเข้าครั้งแรก)' };
+  };
+
+  A.resetPassword = function (ctx, p) {
+    needAdmin(ctx);
+    var u = find(ctx.db, 'Users', 'id', p.userId);
+    if (!u) throw UserError('ไม่พบผู้ใช้');
+    var err = checkPassword(p.tempPassword);
+    if (err) throw UserError(err);
+    var salt = ctx.db.uuid();
+    ctx.db.update('Users', 'id', u.id, { passwordHash: hashPw(ctx.db, p.tempPassword, salt), salt: salt, forceChange: 'Y' });
+    log(ctx, 'PASSWORD_RESET', u.username, '');
+    return { message: 'รีเซ็ตรหัสผ่านของ ' + u.username + ' แล้ว (ต้องเปลี่ยนเมื่อเข้าครั้งถัดไป)' };
+  };
+
+  A.changePassword = function (ctx, p) {
+    var u = ctx.user, db = ctx.db;
+    if (hashPw(db, p.oldPassword, u.salt) !== u.passwordHash) throw UserError('รหัสผ่านเดิมไม่ถูกต้อง');
+    var err = checkPassword(p.newPassword);
+    if (err) throw UserError(err);
+    if (String(p.newPassword) === String(p.oldPassword)) throw UserError('รหัสผ่านใหม่ต้องไม่ซ้ำรหัสเดิม');
+    var salt = db.uuid();
+    db.update('Users', 'id', u.id, { passwordHash: hashPw(db, p.newPassword, salt), salt: salt, forceChange: 'N' });
+    log(ctx, 'PASSWORD_CHANGE', u.username, '');
     return true;
+  };
+
+  /** รายชื่อพนักงานจากทะเบียน HR (HR_Employees ของระบบ HR Data Management) — ใช้ตอนเพิ่มผู้ใช้ */
+  A.listEmployees = function (ctx) {
+    needAdmin(ctx);
+    return ctx.db.hrEmployees ? ctx.db.hrEmployees() : [];
   };
 
   function upsert(ctx, table, key, data, label) {
@@ -806,25 +869,16 @@ var DCC = (function () {
     }, 'DOCTYPE_SAVE');
   };
 
-  A.changePin = function (ctx, p) {
-    var u = ctx.user, db = ctx.db;
-    if (u.pinHash !== db.hash(u.empCode + ':' + str(p.oldPin))) throw UserError('PIN เดิมไม่ถูกต้อง');
-    if (!/^\d{4,8}$/.test(str(p.newPin))) throw UserError('PIN ใหม่ต้องเป็นตัวเลข 4–8 หลัก');
-    db.update('Users', 'id', u.id, { pinHash: db.hash(u.empCode + ':' + str(p.newPin)) });
-    log(ctx, 'PIN_CHANGE', u.empCode, '');
-    return true;
-  };
-
   // ---------------------------------------------------------------- daily reminder (trigger)
   function runReminders(db) {
     var today = db.today();
-    var ctx = { db: db, user: { empCode: 'SYSTEM' }, today: today };
+    var ctx = { db: db, user: { username: 'SYSTEM' }, today: today };
     var s = computeSummary(db, today);
     var users = db.all('Users');
     var byOwner = {};
     s.overdue.concat(s.soon).forEach(function (d) { (byOwner[d.owner] = byOwner[d.owner] || []).push(d); });
     Object.keys(byOwner).forEach(function (code) {
-      var owner = users.filter(function (u) { return u.empCode === code && u.active !== 'N'; });
+      var owner = users.filter(function (u) { return u.username === code && u.active !== 'N'; });
       var lines = byOwner[code].map(function (d) {
         return d.docNo + ' Rev.' + d.currentRev + ' ' + d.title + ' — ' + (d.daysLeft < 0 ? '<b style="color:#c00">เลยกำหนด ' + (-d.daysLeft) + ' วัน</b>' : 'อีก ' + d.daysLeft + ' วัน');
       });
@@ -849,7 +903,7 @@ var DCC = (function () {
 
   // ---------------------------------------------------------------- bulk import (FM-MG-03 → ทะเบียน) — เรียกจาก Setup.gs
   function importDocuments(db, rows, actorEmpCode) {
-    var actor = find(db, 'Users', 'empCode', actorEmpCode) || { empCode: actorEmpCode || 'SYSTEM', role: 'admin', id: '' };
+    var actor = find(db, 'Users', 'username', actorEmpCode) || { username: actorEmpCode || 'SYSTEM', role: 'admin', id: '' };
     actor = copy(actor); actor.role = 'admin';
     var ctx = { db: db, user: actor, today: db.today() };
     var ok = 0, errors = [];
@@ -867,17 +921,18 @@ var DCC = (function () {
       if (action === 'ping') return { ok: true, data: { pong: true, version: VERSION, time: nowIso(db) } };
       if (action === 'login') return { ok: true, data: login(db, p) };
       var user = auth(db, req.token);
+      if (user.forceChange === 'Y' && ['me', 'changePassword', 'logout'].indexOf(action) < 0) throw UserError('กรุณาเปลี่ยนรหัสผ่านก่อนใช้งาน');
       var fn = A[action];
       if (!fn) throw UserError('ไม่รู้จักคำสั่ง: ' + action);
       var ctx = { db: db, user: user, today: db.today() };
       return { ok: true, data: fn(ctx, p, req.token) };
     } catch (e) {
-      return { ok: false, error: e && e.userError ? e.message : 'ระบบขัดข้อง: ' + (e && e.message ? e.message : e) };
+      return { ok: false, error: e && e.userError ? e.message : 'ระบบขัดข้อง: ' + (e && e.message ? e.message : e), loginFailed: !!(e && e.loginFailed) };
     }
   }
 
   return {
-    VERSION: VERSION, TABLES: TABLES, ROLES: ROLES, STEP_ROLES: STEP_ROLES, CONF: CONF, SYMBOLS: SYMBOLS,
+    VERSION: VERSION, TABLES: TABLES, checkPassword: checkPassword, ROLES: ROLES, STEP_ROLES: STEP_ROLES, CONF: CONF, SYMBOLS: SYMBOLS,
     handle: handle, runReminders: runReminders, importDocuments: importDocuments,
     isRead: function (a) { return READ_ACTIONS.indexOf(a) >= 0; },
     util: { addMonths: addMonths, daysBetween: daysBetween, pad: pad, isoDate: isoDate }

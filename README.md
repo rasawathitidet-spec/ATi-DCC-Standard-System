@@ -19,7 +19,7 @@ GitHub (โค้ด) ──push main──▶ Vercel (หน้าเว็บ)
 | อบรมก่อนประกาศใช้ | หลังอนุมัติ รอทุกแผนกบันทึกการอบรม แล้วประกาศใช้และแจกจ่ายเอง |
 | สำเนา | สัญลักษณ์ผู้ถือ ●, ◐, - · Controlled / Uncontrolled · เรียกคืนเมื่อออก Rev. ใหม่ |
 | นำเข้าทะเบียนเดิม | แท็บ `Import_MasterList` → ตั้งค่าระบบ > นำเข้าทะเบียนเดิม (รับวันที่ พ.ศ.) |
-| ความปลอดภัย | รหัสพนักงาน + PIN · PIN ผิด 5 ครั้งล็อก 15 นาที · Audit Log · สำรองข้อมูลทุกคืน (เก็บ 30 วัน) |
+| ความปลอดภัย | ชื่อผู้ใช้ + รหัสผ่าน (แบบเดียวกับระบบ ATi Training: SHA-256 + salt, บังคับเปลี่ยนครั้งแรก, session 6 ชม.) · ผิด 5 ครั้งล็อก 15 นาที · Audit Log · สำรองข้อมูลทุกคืน (เก็บ 30 วัน) |
 
 ## โครงสร้างโค้ด
 
@@ -28,9 +28,9 @@ src/core.js        ตรรกะทั้งหมด — ใช้ร่ว�
 src/app.js         หน้าเว็บ (Single Page App, ไม่มี framework)
 src/api.js         เรียก Apps Script (GAS_URL) หรือ adapter เดโม
 src/demo-db.js     ข้อมูลตัวอย่างสำหรับเดโม
-gas/Db.gs          ตัวเชื่อม Google Sheets (ทุกค่าเป็นข้อความ, cache ตารางเล็ก)
-gas/Code.gs        doPost (API), LockService, ล็อก PIN ผิด, นำเข้าทะเบียน
-gas/Setup.gs       setup / importMasterList / resetAdminPin
+gas/Db.gs          ตัวเชื่อม Google Sheets (Sheet เดียว ATi DCC DB: System_*/DCC_*, session ใน CacheService, อ่านพนักงานจาก HR_Employees)
+gas/Code.gs        doPost (API), LockService, ล็อกรหัสผ่านผิด, นำเข้าทะเบียน
+gas/Setup.gs       setupSystem / importMasterList / resetAdminPassword
 gas/Triggers.gs    เตือนทุกเช้า 07:00, สำรองข้อมูลทุกคืน 01:00
 build.js           → dist/web (Vercel), dist/demo, dist/apps-script
 vercel.json        build + security headers
@@ -41,6 +41,6 @@ vercel.json        build + security headers
 ```bash
 npm test                                   # ตรรกะ 12 ข้อ + Apps Script บน Google จำลอง 9 ข้อ (ไม่มี dependency)
 GAS_URL=https://script.google.com/macros/s/<id>/exec node build.js   # สร้างหน้าเว็บที่ชี้ไป Apps Script จริง
-open dist/demo/index.html                   # เดโม (ล็อกอินด้วยบัญชีทดลอง PIN 1234)
+open dist/demo/index.html                   # เดโม (ล็อกอินด้วยบัญชีทดลอง รหัสผ่าน Demo1234)
 python3 test/ui_check.py                    # ทดสอบหน้าจอด้วย Playwright (ต้องมี Chrome)
 ```

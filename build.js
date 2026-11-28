@@ -13,7 +13,7 @@ var css = R('src/style.css'), core = R('src/core.js'), mock = R('src/demo-db.js'
   if (/<\/script/i.test(x[1])) throw new Error(x[0] + ' contains </script');
 });
 
-var GAS_URL = String(process.env.GAS_URL || '').trim();
+var GAS_URL = String(process.env.GAS_URL || process.env.VITE_GAS_API_URL || process.env.GAS_API_URL || '').trim(); // รับชื่อเดียวกับระบบ Training (VITE_GAS_API_URL) ได้ด้วย
 if (GAS_URL && !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(GAS_URL)) {
   throw new Error('GAS_URL ต้องเป็น URL ของ Apps Script Web App ที่ลงท้ายด้วย /exec — ได้รับ: ' + GAS_URL);
 }

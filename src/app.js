@@ -17,7 +17,7 @@
   function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
   function deptName(c) { var d = (S.boot.departments || []).filter(function (x) { return x.code === c; })[0]; return d ? d.nameTh : c; }
   function typeName(c) { var d = (S.boot.docTypes || []).filter(function (x) { return x.code === c; })[0]; return d ? d.nameTh : c; }
-  function userName(code) { var u = (S.boot.users || []).filter(function (x) { return x.empCode === code; })[0]; return u ? u.name : (code || '-'); }
+  function userName(code) { var u = (S.boot.users || []).filter(function (x) { return x.username === code; })[0]; return u ? u.name : (code || '-'); }
   function me() { return S.boot.user; }
   function isAdmin() { return me().role === 'admin'; }
   function go(hash) { if (location.hash === hash) render(); else location.hash = hash; }
@@ -34,7 +34,7 @@
       DAR_APPROVE: 'อนุมัติ/ประกาศใช้', DAR_REJECT: 'ไม่อนุมัติ', COPY_ISSUE: 'แจกจ่ายสำเนา', COPY_RECALL: 'เรียกคืนสำเนา',
       DOC_REVIEWED: 'ทบทวนเอกสาร', DOC_REGISTER: 'ลงทะเบียนเอกสารเดิม', DOC_UPDATE: 'แก้ไขข้อมูลทะเบียน', DOC_DESTROY: 'ทำลายเอกสาร',
       TRAINING_DONE: 'บันทึกการอบรม', DAR_RELEASE: 'ประกาศใช้ (อบรมครบ)', COPY_UPDATE: 'แก้ไขข้อมูลสำเนา',
-      USER_CREATE: 'เพิ่มผู้ใช้', USER_UPDATE: 'แก้ไขผู้ใช้', DEPT_SAVE: 'บันทึกแผนก', DOCTYPE_SAVE: 'บันทึกประเภทเอกสาร', PIN_CHANGE: 'เปลี่ยน PIN'
+      USER_CREATE: 'เพิ่มผู้ใช้', USER_UPDATE: 'แก้ไขผู้ใช้', DEPT_SAVE: 'บันทึกแผนก', DOCTYPE_SAVE: 'บันทึกประเภทเอกสาร', PASSWORD_CHANGE: 'เปลี่ยนรหัสผ่าน', PASSWORD_RESET: 'รีเซ็ตรหัสผ่าน', LOGIN: 'เข้าสู่ระบบ'
     }
   };
   function badge(map, k) { var v = map[k] || [k, 'muted']; return '<span class="badge b-' + v[1] + '">' + h(v[0]) + '</span>'; }
@@ -179,8 +179,8 @@
       '<nav class="nav">' + nav.map(function (n) {
         return '<a href="' + n[0] + '" class="' + (active === n[0] ? 'active' : '') + '">' + icon(n[1]) + '<span>' + n[2] + '</span>' + (n[3] ? '<span class="count">' + n[3] + '</span>' : '') + '</a>';
       }).join('') + '</nav>' +
-      '<div class="side-foot"><div class="who">' + h(u.name) + '</div><div class="role">' + h(u.empCode) + ' · ' + h(u.dept) + ' · ' + h(S.boot.roles[u.role] || u.role) + '</div>' +
-      '<div class="links"><a data-act="pin">เปลี่ยน PIN</a><a data-act="logout">ออกจากระบบ</a></div></div></aside>' +
+      '<div class="side-foot"><div class="who">' + h(u.name) + '</div><div class="role">' + h(u.username) + ' · ' + h(u.dept) + ' · ' + h(S.boot.roles[u.role] || u.role) + '</div>' +
+      '<div class="links"><a data-act="pw">เปลี่ยนรหัสผ่าน</a><a data-act="logout">ออกจากระบบ</a></div></div></aside>' +
       '<div class="main"><div class="topbar"><button data-act="menu" aria-label="เมนู">☰</button><span class="mark">ATi-DCC</span></div>' +
       (API.demo ? '<div class="demo-banner"><b>โหมดเดโม</b> ข้อมูลตัวอย่างเก็บในเบราว์เซอร์นี้เท่านั้น · ไฟล์แนบจะหายเมื่อรีเฟรช <a data-act="reset">รีเซ็ตข้อมูลตัวอย่าง</a></div>' : '') +
       '<div class="content" id="main">' + inner + '</div></div></div>';
@@ -189,7 +189,7 @@
     $$('[data-act]').forEach(function (el) {
       var a = el.dataset.act;
       if (a === 'logout') el.onclick = function () { call('logout').catch(function () { }); API.setToken(''); S.boot = null; location.hash = '#/'; render(); };
-      if (a === 'pin') el.onclick = pinModal;
+      if (a === 'pw') el.onclick = passwordModal;
       if (a === 'menu') el.onclick = function () { $('#sidebar').classList.toggle('open'); };
       if (a === 'reset') el.onclick = function () { confirmBox('รีเซ็ตข้อมูลตัวอย่าง', 'ข้อมูลเดโมทั้งหมดจะกลับเป็นค่าเริ่มต้น', 'รีเซ็ต', function () { API.resetDemo(); S.boot = null; location.hash = '#/'; render(); return Promise.resolve(); }); };
     });
@@ -197,38 +197,72 @@
   function loading() { return '<div class="loading"><span class="spin"></span>กำลังโหลด…</div>'; }
   function refreshCounts() { return call('dashboard').then(function (d) { S.counts = d.counts; return d; }); }
 
-  // ------------------------------------------------------------ login
-  function renderLogin() {
-    app.innerHTML = '<div class="login-wrap"><div class="login"><div class="mark">ATi <span>DCC</span></div>' +
-      '<div class="muted">ATi-DCC &amp; Standard System · ระบบควบคุมเอกสาร</div><div class="small muted" style="margin-top:2px">' + h(CFG.COMPANY_TH || '') + '</div>' +
-      (!API.demo && !CFG.API_URL ? '<div class="alert alert-bad" style="margin:14px 0 4px;text-align:left"><b>ระบบยังไม่ได้เชื่อมฐานข้อมูล</b><br>ยังไม่ได้ตั้งค่า GAS_URL (URL ของ Google Apps Script) ใน Vercel จึงเข้าสู่ระบบไม่ได้ — ผู้ดูแลระบบทำตาม docs/DEPLOY.md ข้อ 1–2</div>' : '') +
-      '<form id="lf"><div class="field"><label>รหัสพนักงาน</label><input name="empCode" autocomplete="username" required autofocus></div>' +
-      '<div class="field"><label>PIN</label><input name="pin" type="password" inputmode="numeric" autocomplete="current-password" required></div>' +
-      '<button class="btn btn-primary" style="justify-content:center">เข้าสู่ระบบ</button></form>' +
-      (API.demo ? '<div class="demo-users"><b>บัญชีทดลอง</b> (PIN 1234 ทุกบัญชี) — คลิกเพื่อเข้าระบบ<br>' +
+  // ------------------------------------------------------------ login (แบบเดียวกับระบบ ATi Training)
+  function loginCard(body) {
+    return '<div class="login-wrap"><div class="login">' +
+      '<div class="brand-row"><span class="ati-badge" aria-hidden="true"><b>ATi</b></span><div><div class="sys">DCC SYSTEM</div><div class="co">' + h(CFG.COMPANY_TH || 'บริษัท อุตสาหกรรม หลอด อลูมิเนียม จำกัด') + '</div></div></div>' +
+      '<div class="tag">ระบบควบคุมเอกสาร &amp; Standard System</div><div class="tag-sub">ข้อมูลจัดเก็บใน Google Sheets</div>' +
+      body + '<div class="foot">ลืมรหัสผ่าน ติดต่อผู้ดูแลระบบ DCC เพื่อรีเซ็ต</div></div></div>';
+  }
+  function pwValid(pw) { pw = String(pw || ''); return pw.length >= 8 && /[A-Za-z]/.test(pw) && /[0-9]/.test(pw); }
+  function renderLogin(notice) {
+    app.innerHTML = loginCard(
+      (!API.demo && !CFG.API_URL ? '<div class="alert alert-bad" style="margin:14px 0 0"><b>ระบบยังไม่ได้เชื่อมฐานข้อมูล</b><br>ยังไม่ได้ตั้งค่า GAS_URL (URL ของ Google Apps Script) ใน Vercel จึงเข้าสู่ระบบไม่ได้ — ผู้ดูแลระบบทำตาม docs/DEPLOY.md</div>' : '') +
+      '<form id="lf" autocomplete="on"><div class="field"><label>ชื่อผู้ใช้</label><input name="username" autocomplete="username" autofocus></div>' +
+      '<div class="field"><label>รหัสผ่าน</label><input name="password" type="password" autocomplete="current-password"></div>' +
+      '<div class="login-err" id="lerr"' + (notice ? '' : ' hidden') + '>' + h(notice || '') + '</div>' +
+      '<button class="btn btn-primary btn-block">เข้าสู่ระบบ</button></form>' +
+      (API.demo ? '<div class="demo-users"><b>บัญชีทดลอง</b> (รหัสผ่าน ' + h(DCCMock.DEMO_PASSWORD) + ' ทุกบัญชี) — คลิกเพื่อเข้าระบบ<br>' +
         [['dcc', 'DCC ผู้ควบคุมเอกสาร'], ['qmr', 'QMR'], ['md', 'ผู้บริหาร (MD)'], ['prmgr', 'ผจก.ผลิต'], ['pr01', 'หัวหน้าส่วนผลิต'], ['enmgr', 'ผจก.วิศวกรรม'], ['en01', 'หัวหน้าส่วนวิศวกรรม'], ['qa01', 'หัวหน้า QA'], ['op01', 'พนักงานผลิต']]
-          .map(function (x) { return '<button data-u="' + x[0] + '">' + x[0] + ' · ' + x[1] + '</button>'; }).join('') + '</div>' : '') +
-      '</div></div>';
-    var f = $('#lf');
-    function doLogin(code, pin, btn) {
-      busy(btn, true);
-      call('login', { empCode: code, pin: pin }).then(function (r) { API.setToken(r.token); return loadBoot(); })
-        .then(render).catch(function (e) { busy(btn, false); toast(e.message, 'err'); });
+          .map(function (x) { return '<button type="button" data-u="' + x[0] + '">' + x[0] + ' · ' + x[1] + '</button>'; }).join('') + '</div>' : ''));
+    var f = $('#lf'), err = $('#lerr');
+    function showErr(m) { err.textContent = m; err.hidden = !m; }
+    function doLogin(user, pw) {
+      if (!String(user).trim() || !pw) return showErr('กรุณากรอกชื่อผู้ใช้และรหัสผ่าน');
+      var btn = $('button.btn', f); busy(btn, true); showErr('');
+      call('login', { username: String(user).trim(), password: pw }).then(function (r) {
+        API.setToken(r.token);
+        if (r.forcePasswordChange) return renderForceChange(r.user, pw);
+        return loadBoot().then(render);
+      }).catch(function (e) { busy(btn, false); btn.innerHTML = 'เข้าสู่ระบบ'; showErr(e.message || 'เข้าสู่ระบบไม่สำเร็จ'); });
     }
-    f.onsubmit = function (e) { e.preventDefault(); doLogin(f.empCode.value, f.pin.value, $('button', f)); };
-    $$('[data-u]').forEach(function (b) { b.onclick = function () { doLogin(b.dataset.u, '1234', $('button', f)); }; });
+    f.onsubmit = function (e) { e.preventDefault(); doLogin(f.username.value, f.password.value); };
+    $$('[data-u]').forEach(function (b) { b.onclick = function () { doLogin(b.dataset.u, DCCMock.DEMO_PASSWORD); }; });
+  }
+  /** บังคับเปลี่ยนรหัสผ่านเมื่อเข้าครั้งแรก / หลังผู้ดูแลรีเซ็ต */
+  function renderForceChange(user, oldPw) {
+    app.innerHTML = loginCard('<form id="cf"><div class="alert alert-warn" style="margin:0">เข้าสู่ระบบครั้งแรก — กรุณาตั้งรหัสผ่านใหม่ก่อนใช้งาน<div class="small">บัญชี <b>' + h(user.username) + '</b> · ' + h(user.name) + '</div></div>' +
+      (oldPw ? '' : '<div class="field"><label>รหัสผ่านปัจจุบัน (ที่ได้รับจากผู้ดูแล)</label><input name="oldPassword" type="password" autocomplete="current-password"></div>') +
+      '<div class="field"><label>รหัสผ่านใหม่</label><input name="newPassword" type="password" autocomplete="new-password" autofocus></div>' +
+      '<div class="field"><label>ยืนยันรหัสผ่านใหม่</label><input name="confirm" type="password" autocomplete="new-password"></div>' +
+      '<div class="small muted">อย่างน้อย 8 ตัว มีทั้งตัวอักษรและตัวเลข</div><div class="login-err" id="cerr" hidden></div>' +
+      '<div class="row2"><button type="button" class="btn" data-c>ยกเลิก</button><button class="btn btn-primary" data-ok>บันทึกรหัสผ่าน</button></div></form>');
+    var f = $('#cf'), err = $('#cerr');
+    function showErr(m) { err.textContent = m; err.hidden = !m; }
+    $('[data-c]', f).onclick = function () { call('logout').catch(function () { }); API.setToken(''); renderLogin(); };
+    f.onsubmit = function (e) {
+      e.preventDefault();
+      var np = f.newPassword.value, op = oldPw || f.oldPassword.value;
+      if (!pwValid(np)) return showErr('รหัสผ่านใหม่ต้องยาวอย่างน้อย 8 ตัว และมีทั้งตัวอักษรและตัวเลข');
+      if (np !== f.confirm.value) return showErr('ยืนยันรหัสผ่านไม่ตรงกัน');
+      var btn = $('[data-ok]', f); busy(btn, true); showErr('');
+      call('changePassword', { oldPassword: op, newPassword: np }).then(function () { toast('ตั้งรหัสผ่านใหม่เรียบร้อย', 'ok'); return loadBoot().then(render); })
+        .catch(function (e2) { busy(btn, false); btn.innerHTML = 'บันทึกรหัสผ่าน'; showErr(e2.message); });
+    };
   }
   function loadBoot() { return call('bootstrap').then(function (b) { S.boot = b; return refreshCounts(); }); }
-  function pinModal() {
-    modal('เปลี่ยน PIN', '<form id="pf" class="form"><div class="field full"><label>PIN เดิม</label><input name="oldPin" type="password" inputmode="numeric"></div>' +
-      '<div class="field"><label>PIN ใหม่ (ตัวเลข 4–8 หลัก)</label><input name="newPin" type="password" inputmode="numeric"></div><div class="field"><label>ยืนยัน PIN ใหม่</label><input name="newPin2" type="password" inputmode="numeric"></div></form>',
+  function passwordModal() {
+    modal('เปลี่ยนรหัสผ่าน', '<form id="pf" class="form"><div class="field full"><label>รหัสผ่านเดิม</label><input name="oldPassword" type="password" autocomplete="current-password"></div>' +
+      '<div class="field"><label>รหัสผ่านใหม่</label><input name="newPassword" type="password" autocomplete="new-password"></div><div class="field"><label>ยืนยันรหัสผ่านใหม่</label><input name="confirm" type="password" autocomplete="new-password"></div>' +
+      '<div class="field full small muted">อย่างน้อย 8 ตัว มีทั้งตัวอักษรและตัวเลข</div></form>',
       '<button class="btn" data-c>ยกเลิก</button><button class="btn btn-primary" data-ok>บันทึก</button>', function (m) {
         $('[data-c]', m).onclick = closeModal;
         $('[data-ok]', m).onclick = function () {
           var d = formData($('#pf')), b = this;
-          if (d.newPin !== d.newPin2) return toast('PIN ใหม่ไม่ตรงกัน', 'err');
+          if (!pwValid(d.newPassword)) return toast('รหัสผ่านใหม่ต้องยาวอย่างน้อย 8 ตัว และมีทั้งตัวอักษรและตัวเลข', 'err');
+          if (d.newPassword !== d.confirm) return toast('ยืนยันรหัสผ่านไม่ตรงกัน', 'err');
           busy(b, true);
-          call('changePin', d).then(function () { closeModal(); toast('เปลี่ยน PIN เรียบร้อย', 'ok'); }).catch(function (e) { busy(b, false); toast(e.message, 'err'); });
+          call('changePassword', { oldPassword: d.oldPassword, newPassword: d.newPassword }).then(function () { closeModal(); toast('เปลี่ยนรหัสผ่านเรียบร้อย', 'ok'); }).catch(function (e) { busy(b, false); toast(e.message, 'err'); });
         };
       });
   }
@@ -336,7 +370,7 @@
       '<div class="field"><label>ประเภท <span class="req">*</span></label><select name="type">' + typeOpts('', '— เลือก —') + '</select></div>' +
       '<div class="field"><label>แผนกเจ้าของ <span class="req">*</span></label><select name="dept">' + deptOpts('', '— เลือก —') + '</select></div>' +
       '<div class="field"><label>วันที่มีผลบังคับใช้ <span class="req">*</span></label><input type="date" name="effectiveDate"></div>' +
-      '<div class="field"><label>ผู้รับผิดชอบ (เจ้าของเอกสาร)</label><select name="owner">' + opts(S.boot.users, me().empCode, function (u) { return u.empCode; }, function (u) { return u.empCode + ' — ' + u.name; }) + '</select></div>' +
+      '<div class="field"><label>ผู้รับผิดชอบ (เจ้าของเอกสาร)</label><select name="owner">' + opts(S.boot.users, me().username, function (u) { return u.username; }, function (u) { return u.name + ' (' + u.username + ')'; }) + '</select></div>' +
       '<div class="field"><label>รอบทบทวน</label><select name="reviewMonths">' + cycleOpts('', 'ตามประเภทเอกสาร') + '</select></div>' +
       '<div class="field"><label>ทบทวนครั้งถัดไป</label><input type="date" name="nextReviewDate"><div class="hint">เว้นว่าง = วันที่มีผล + รอบทบทวน</div></div>' +
       '<div class="field"><label>ชั้นความลับ</label><select name="confidentiality">' + confOpts('B') + '</select></div>' +
@@ -424,7 +458,7 @@
   }
   function editDocModal(d) {
     modal('แก้ไขข้อมูลทะเบียน ' + d.docNo, '<form id="ef" class="form"><div class="field full"><label>ชื่อเอกสาร</label><input name="title" value="' + h(d.title) + '"></div>' +
-      '<div class="field"><label>ผู้รับผิดชอบ</label><select name="owner">' + opts(S.boot.users, d.owner, function (u) { return u.empCode; }, function (u) { return u.empCode + ' — ' + u.name; }) + '</select></div>' +
+      '<div class="field"><label>ผู้รับผิดชอบ</label><select name="owner">' + opts(S.boot.users, d.owner, function (u) { return u.username; }, function (u) { return u.name + ' (' + u.username + ')'; }) + '</select></div>' +
       '<div class="field"><label>รอบทบทวน (ตั้งเฉพาะเอกสารนี้ได้)</label><select name="reviewMonths">' + cycleOpts(d.reviewMonths) + '</select></div>' +
       '<div class="field"><label>ทบทวนครั้งถัดไป</label><input type="date" name="nextReviewDate" value="' + h(d.nextReviewDate) + '"><div class="hint">เปลี่ยนรอบแล้วเว้นวันที่เดิมไว้ = คำนวณใหม่ให้</div></div>' +
       '<div class="field"><label>ชั้นความลับ</label><select name="confidentiality">' + confOpts(d.confidentiality) + '</select></div>' +
@@ -469,7 +503,7 @@
       var u = me(), rows = list.filter(function (d) {
         if (S.darTab === 'mine-action') return d.canAct;
         if (S.darTab === 'open') return d.status === 'PENDING_REVIEW' || d.status === 'PENDING_APPROVAL' || d.status === 'PENDING_TRAINING';
-        if (S.darTab === 'mine') return d.requester === u.empCode;
+        if (S.darTab === 'mine') return d.requester === u.username;
         return true;
       });
       $('#dl').innerHTML = rows.length ? '<table><thead><tr><th>เลขที่ DAR</th><th>ประเภทคำขอ</th><th>เอกสาร</th><th>แผนก</th><th>ผู้ขอ</th><th>วันที่ขอ</th><th>สถานะ</th></tr></thead><tbody>' + rows.map(function (d) {
@@ -676,8 +710,8 @@
     if (t === 'users') {
       aa.innerHTML = '<button class="btn btn-primary">+ เพิ่มผู้ใช้</button>';
       $('button', aa).onclick = function () { userModal(null, reload); };
-      box.innerHTML = '<table><thead><tr><th>รหัสพนักงาน</th><th>ชื่อ-สกุล</th><th>แผนก</th><th>บทบาท</th><th>อีเมล</th><th>สถานะ</th></tr></thead><tbody>' + B.users.map(function (u) {
-        return '<tr class="click" data-u="' + h(u.id) + '"><td class="mono">' + h(u.empCode) + '</td><td>' + h(u.name) + '</td><td>' + h(u.dept) + '</td><td>' + h(B.roles[u.role] || u.role) + '</td><td class="small">' + h(u.email || '-') + '</td><td>' + (u.active === 'N' ? '<span class="badge b-muted">ปิดใช้งาน</span>' : '<span class="badge b-ok">ใช้งาน</span>') + '</td></tr>';
+      box.innerHTML = '<table><thead><tr><th>ชื่อผู้ใช้</th><th>ชื่อ-สกุล</th><th>รหัสพนักงาน</th><th>แผนก</th><th>บทบาท</th><th>อีเมล</th><th>สถานะ</th></tr></thead><tbody>' + B.users.map(function (u) {
+        return '<tr class="click" data-u="' + h(u.id) + '"><td class="mono">' + h(u.username) + '</td><td>' + h(u.name) + (u.forcePasswordChange ? ' <span class="badge b-warn">รอเปลี่ยนรหัสผ่าน</span>' : '') + '</td><td class="mono small">' + h(u.empCode || '-') + '</td><td>' + h(u.dept) + '</td><td>' + h(B.roles[u.role] || u.role) + '</td><td class="small">' + h(u.email || '-') + '</td><td>' + (u.active === 'N' ? '<span class="badge b-muted">ปิดใช้งาน</span>' : '<span class="badge b-ok">ใช้งาน</span>') + '</td></tr>';
       }).join('') + '</tbody></table><div class="small muted" style="padding:10px 18px">บทบาท: DCC = จัดการทะเบียน/แจกจ่าย/เรียกคืน · หัวหน้าส่วน/ผจก.แผนก = ตรวจสอบ/อนุมัติตามประเภทเอกสาร และบันทึกการอบรมของแผนก · QMR / MD = ตรวจสอบ/อนุมัติตามตารางอำนาจ (แท็บ ประเภทเอกสาร) · ผู้ใช้ทั่วไป = ดูเอกสาร/ยื่น DAR</div>';
       $$('[data-u]', box).forEach(function (tr) { tr.onclick = function () { userModal(B.users.filter(function (u) { return u.id === tr.dataset.u; })[0], reload); }; });
     } else if (t === 'depts') {
@@ -695,7 +729,7 @@
       }).join('') + '</tbody></table><div class="small muted" style="padding:10px 18px">ตารางอำนาจอนุมัติ — ถ้ายังไม่มีผู้ใช้ถือบทบาทที่กำหนด DCC จะทำขั้นนั้นแทนได้ เพื่อไม่ให้งานค้าง</div>';
       $$('[data-i]', box).forEach(function (tr) { tr.onclick = function () { typeModal(B.docTypes[tr.dataset.i], reload, true); }; });
     } else if (t === 'import') {
-      box.innerHTML = '<div class="card-body"><p>นำเข้าทะเบียนเอกสารเดิม (FM-MG-03) จากแท็บ <b class="mono">Import_MasterList</b> ในไฟล์ฐานข้อมูล <b>ATi-DCC DB — Core</b></p>' +
+      box.innerHTML = '<div class="card-body"><p>นำเข้าทะเบียนเอกสารเดิม (FM-MG-03) จากแท็บ <b class="mono">Import_MasterList</b> ในไฟล์ฐานข้อมูล <b>ATi DCC DB</b></p>' +
         '<ol class="small" style="line-height:1.9;margin:0 0 14px;padding-left:20px"><li>วางข้อมูลในแท็บ Import_MasterList ตามหัวคอลัมน์ (docNo, title, type, dept, currentRev, effectiveDate, owner, reviewYears, confidentiality, source, distributeTo, symbol)</li>' +
         '<li>วันที่ใช้ได้ทั้ง 2025-06-01 และ 01/06/2568 · reviewYears เว้นว่าง = ตามประเภทเอกสาร · distributeTo คั่นด้วยจุลภาค เช่น MG,PR</li>' +
         '<li>กดปุ่มด้านล่าง — ผลของแต่ละแถวจะเขียนในคอลัมน์ result (OK = สำเร็จ) แถวที่ OK แล้วจะข้ามเมื่อกดซ้ำ</li></ol>' +
@@ -720,19 +754,53 @@
   }
   function userModal(u, done) {
     u = u || { role: 'user', active: 'Y' };
-    var roles = S.boot.roles;
-    modal(u.id ? 'แก้ไขผู้ใช้ ' + u.empCode : 'เพิ่มผู้ใช้', '<form id="uf" class="form"><div class="field"><label>รหัสพนักงาน <span class="req">*</span></label><input name="empCode" value="' + h(u.empCode || '') + '"></div>' +
+    var roles = S.boot.roles, isNew = !u.id;
+    modal(isNew ? 'เพิ่มผู้ใช้' : 'แก้ไขผู้ใช้ ' + u.username, '<form id="uf" class="form">' +
+      '<div class="field full"><label>เลือกจากทะเบียนพนักงาน (ระบบ HR)</label><div class="emp-pick"><input id="empq" placeholder="พิมพ์ชื่อ ชื่อเล่น หรือรหัสพนักงาน…" autocomplete="off"><div class="emp-list" id="empl" hidden></div></div><div class="small muted" id="emph">ไม่บังคับ — เลือกแล้วจะเติมชื่อ แผนก อีเมล และรหัสพนักงานให้</div></div>' +
+      '<div class="field"><label>ชื่อผู้ใช้ (ใช้เข้าระบบ) <span class="req">*</span></label><input name="username" value="' + h(u.username || '') + '" autocomplete="off" placeholder="ภาษาอังกฤษ/ตัวเลข 3–30 ตัว"></div>' +
       '<div class="field"><label>ชื่อ-สกุล <span class="req">*</span></label><input name="name" value="' + h(u.name || '') + '"></div>' +
+      '<div class="field"><label>รหัสพนักงาน</label><input name="empCode" value="' + h(u.empCode || '') + '"></div>' +
       '<div class="field"><label>แผนก <span class="req">*</span></label><select name="dept">' + deptOpts(u.dept, '— เลือก —') + '</select></div>' +
       '<div class="field"><label>บทบาท</label><select name="role">' + opts(Object.keys(roles), u.role, function (k) { return k; }, function (k) { return roles[k]; }) + '</select></div>' +
       '<div class="field"><label>อีเมล (สำหรับแจ้งเตือน)</label><input name="email" type="email" value="' + h(u.email || '') + '"></div>' +
-      '<div class="field"><label>' + (u.id ? 'ตั้ง PIN ใหม่ (เว้นว่าง = ไม่เปลี่ยน)' : 'PIN เริ่มต้น <span class="req">*</span>') + '</label><input name="pin" inputmode="numeric" placeholder="ตัวเลข 4–8 หลัก"></div>' +
-      '<div class="field"><label>สถานะ</label><select name="active"><option value="Y"' + (u.active !== 'N' ? ' selected' : '') + '>ใช้งาน</option><option value="N"' + (u.active === 'N' ? ' selected' : '') + '>ปิดใช้งาน</option></select></div></form>',
-      '<button class="btn" data-c>ยกเลิก</button><button class="btn btn-primary" data-ok>บันทึก</button>', function (m) {
+      (isNew ? '<div class="field"><label>รหัสผ่านชั่วคราว <span class="req">*</span></label><input name="tempPassword" autocomplete="new-password" placeholder="อย่างน้อย 8 ตัว มีตัวอักษร+ตัวเลข"></div>'
+        : '<div class="field"><label>สถานะ</label><select name="active"><option value="Y"' + (u.active !== 'N' ? ' selected' : '') + '>ใช้งาน</option><option value="N"' + (u.active === 'N' ? ' selected' : '') + '>ปิดใช้งาน</option></select></div>') +
+      (isNew ? '<div class="field full small muted">ผู้ใช้ใหม่ต้องเปลี่ยนรหัสผ่านเมื่อเข้าระบบครั้งแรก</div>' : '') + '</form>',
+      (isNew ? '' : '<button class="btn" data-reset style="margin-right:auto">รีเซ็ตรหัสผ่าน</button>') + '<button class="btn" data-c>ยกเลิก</button><button class="btn btn-primary" data-ok>บันทึก</button>', function (m) {
+        var f = $('#uf', m), q = $('#empq', m), list = $('#empl', m), emps = null;
         $('[data-c]', m).onclick = closeModal;
+        function pick(e) {
+          f.name.value = e.name || f.name.value; f.empCode.value = e.empCode || ''; if (e.email) f.email.value = e.email;
+          var dep = (S.boot.departments || []).filter(function (d) { return d.code === e.department || d.nameTh === e.department || d.nameEn === e.department; })[0];
+          if (dep) f.dept.value = dep.code;
+          q.value = e.empCode + ' ' + e.name; list.hidden = true;
+          $('#emph', m).textContent = 'เลือก ' + e.name + (e.position ? ' · ' + e.position : '') + (dep || !e.department ? '' : ' — แผนก "' + e.department + '" ไม่ตรงกับรหัสแผนกในระบบ กรุณาเลือกเอง');
+          if (!f.username.value && isNew && /^[A-Za-z0-9._-]{3,30}$/.test(e.empCode)) f.username.value = e.empCode.toLowerCase();
+        }
+        function draw() {
+          var k = q.value.trim().toLowerCase();
+          var hit = (emps || []).filter(function (e) { return !k || (e.empCode + ' ' + e.name + ' ' + e.nickname + ' ' + e.department).toLowerCase().indexOf(k) >= 0; }).slice(0, 30);
+          list.innerHTML = hit.length ? hit.map(function (e, i) { return '<div data-i="' + i + '"><b class="mono">' + h(e.empCode) + '</b> ' + h(e.name) + (e.nickname ? ' (' + h(e.nickname) + ')' : '') + '<span class="small muted"> · ' + h(e.department || '-') + '</span></div>'; }).join('') : '<div class="muted">ไม่พบพนักงาน</div>';
+          $$('[data-i]', list).forEach(function (el) { el.onmousedown = function (ev) { ev.preventDefault(); pick(hit[el.dataset.i]); }; });
+          list.hidden = false;
+        }
+        q.onfocus = q.oninput = function () {
+          if (emps) return draw();
+          list.hidden = false; list.innerHTML = '<div class="muted">กำลังโหลดรายชื่อพนักงาน…</div>';
+          call('listEmployees').then(function (r) { emps = r || []; draw(); }).catch(function (e) { list.innerHTML = '<div class="muted">โหลดรายชื่อจากระบบ HR ไม่ได้: ' + h(e.message) + '</div>'; });
+        };
+        q.onblur = function () { setTimeout(function () { list.hidden = true; }, 150); };
+        if (!isNew) $('[data-reset]', m).onclick = function () {
+          var tp = prompt('ตั้งรหัสผ่านชั่วคราวให้ ' + u.username + ' (อย่างน้อย 8 ตัว มีตัวอักษร+ตัวเลข)\nผู้ใช้ต้องเปลี่ยนรหัสผ่านเมื่อเข้าครั้งถัดไป');
+          if (!tp) return;
+          if (!pwValid(tp)) return toast('รหัสผ่านต้องยาวอย่างน้อย 8 ตัว และมีทั้งตัวอักษรและตัวเลข', 'err');
+          call('resetPassword', { userId: u.id, tempPassword: tp }).then(function (r) { toast(r.message, 'ok'); closeModal(); return done(); }).catch(function (e) { toast(e.message, 'err'); });
+        };
         $('[data-ok]', m).onclick = function () {
-          var b = this, x = formData($('#uf', m)); if (u.id) x.id = u.id; busy(b, true);
-          call('saveUser', x).then(function () { closeModal(); toast('บันทึกแล้ว', 'ok'); return done(); }).catch(function (e) { busy(b, false); toast(e.message, 'err'); });
+          var b = this, x = formData(f); if (u.id) x.id = u.id;
+          if (isNew && !pwValid(x.tempPassword)) return toast('รหัสผ่านชั่วคราวต้องยาวอย่างน้อย 8 ตัว และมีทั้งตัวอักษรและตัวเลข', 'err');
+          busy(b, true);
+          call('saveUser', x).then(function (r) { closeModal(); toast((r && r.message) || 'บันทึกแล้ว', 'ok'); return done(); }).catch(function (e) { busy(b, false); toast(e.message, 'err'); });
         };
       });
   }
@@ -783,7 +851,10 @@
     if (!S.boot) {
       if (!API.getToken()) return renderLogin();
       app.innerHTML = loading();
-      return loadBoot().then(render).catch(function () { API.setToken(''); renderLogin(); });
+      return call('me').then(function (u) {
+        if (u.forcePasswordChange) return renderForceChange(u, '');
+        return loadBoot().then(render);
+      }).catch(function (e) { API.setToken(''); renderLogin(/SESSION|หมดอายุ/.test(e.message || '') ? 'เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่' : ''); });
     }
     var hash = location.hash || '#/';
     for (var i = 0; i < routes.length; i++) {

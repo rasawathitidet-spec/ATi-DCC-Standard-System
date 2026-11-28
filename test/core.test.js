@@ -31,12 +31,12 @@ function seed(db, opts) {
     .forEach(function (r) { db.insert('DocTypes', { code: r[0], nameTh: r[0], nameEn: '', reviewMonths: r[1], retentionYears: 3, reviewerRole: r[2], approverRole: r[3] }); });
   var users = [['dcc', 'QA', 'admin'], ['qmr', 'MG', 'qmr'], ['pdmgr', 'PD', 'manager'], ['pdhead', 'PD', 'reviewer'], ['op', 'PD', 'user'], ['qa', 'QA', 'user'], ['enhead', 'EN', 'reviewer']];
   if (opts.md) users.push(['md', 'MG', 'md']);
-  users.forEach(function (u, i) { db.insert('Users', { id: 'u-' + u[0], empCode: u[0], name: u[0], email: u[0] + '@x', dept: u[1], role: u[2], pinHash: db.hash(u[0] + ':1234'), active: 'Y' }); });
+  users.forEach(function (u, i) { db.insert('Users', { id: 'u-' + u[0], username: u[0], name: u[0], email: u[0] + '@x', dept: u[1], role: u[2], salt: 's' + i, passwordHash: db.hash('Pass1234' + 's' + i), forceChange: 'N', active: 'Y' }); });
 }
 function session(db) {
   var tokens = {};
   return function (who, action, payload) {
-    if (!tokens[who]) { var l = DCC.handle({ action: 'login', payload: { empCode: who, pin: '1234' } }, db); assert(l.ok, l.error); tokens[who] = l.data.token; }
+    if (!tokens[who]) { var l = DCC.handle({ action: 'login', payload: { username: who, password: 'Pass1234' } }, db); assert(l.ok, l.error); tokens[who] = l.data.token; }
     return DCC.handle({ action: action, payload: payload || {}, token: tokens[who] }, db);
   };
 }
@@ -224,8 +224,8 @@ test('Admin settings validation', function () {
   assert.equal(db.t.DocTypes.filter(function (t) { return t.code === 'WI'; })[0].approverRole, 'qmr');
   bad(as('op', 'saveDepartment', { code: 'HR', nameTh: 'บุคคล' }), /DCC/);
   bad(as('dcc', 'saveDepartment', { code: 'H R', nameTh: 'บุคคล' }), /ตัวอักษร/);
-  bad(as('dcc', 'saveUser', { empCode: 'n1', name: 'x', dept: 'PD', role: 'approver', pin: '1234' }), /บทบาท/);
-  ok(as('dcc', 'saveUser', { empCode: 'n1', name: 'x', dept: 'PD', role: 'md', pin: '1234' }));
+  bad(as('dcc', 'saveUser', { username: 'new1', name: 'x', dept: 'PD', role: 'approver', tempPassword: 'Temp1234' }), /บทบาท/);
+  ok(as('dcc', 'saveUser', { username: 'new.md', name: 'x', dept: 'PD', role: 'md', tempPassword: 'Temp1234' }));
   var boot = ok(as('op', 'bootstrap'));
   assert(boot.docTypes.every(function (t) { return t.reviewerRole && t.approverRole; }));
   assert(!boot.users[0].email, 'non-admin cannot see emails');
@@ -237,6 +237,43 @@ test('Dates: Thai Buddhist year and dd/mm/yyyy are normalised', function () {
   assert.equal(DCC.util.isoDate('5.1.2026', 'x'), '2026-01-05');
   assert.throws(function () { DCC.util.isoDate('June 1', 'วันที่'); }, /รูปแบบ/);
   assert.throws(function () { DCC.util.isoDate('2026-13-01', 'วันที่'); }, /ไม่ถูกต้อง/);
+});
+
+test('Login like ATi Training: username/password, forced change, policy, reset', function () {
+  var db = memDb(); seed(db); var as = session(db);
+  var r = DCC.handle({ action: 'login', payload: { username: 'DCC', password: 'Pass1234' } }, db);
+  assert(r.ok, 'username is case-insensitive');
+  var w = DCC.handle({ action: 'login', payload: { username: 'dcc', password: 'wrong' } }, db);
+  assert(!w.ok && w.loginFailed && /ชื่อผู้ใช้หรือรหัสผ่าน/.test(w.error));
+  bad(as('dcc', 'saveUser', { username: 'ท ไทย', name: 'x', dept: 'PD', role: 'user', tempPassword: 'Temp1234' }), /ภาษาอังกฤษ/);
+  bad(as('dcc', 'saveUser', { username: 'pd.new', name: 'x', dept: 'PD', role: 'user', tempPassword: 'short1' }), /8 ตัว/);
+  bad(as('dcc', 'saveUser', { username: 'pd.new', name: 'x', dept: 'PD', role: 'user', tempPassword: 'onlyletters' }), /ตัวเลข/);
+  bad(as('dcc', 'saveUser', { username: 'PDHEAD', name: 'x', dept: 'PD', role: 'user', tempPassword: 'Temp1234' }), /มีอยู่แล้ว/);
+  ok(as('dcc', 'saveUser', { username: 'pd.new', name: 'พนักงานใหม่', dept: 'PD', role: 'user', empCode: '0042', tempPassword: 'Temp1234' }));
+  var l = DCC.handle({ action: 'login', payload: { username: 'pd.new', password: 'Temp1234' } }, db);
+  assert(l.ok && l.data.forcePasswordChange === true);
+  var t = l.data.token;
+  var blocked = DCC.handle({ action: 'listDocuments', token: t }, db);
+  assert(/เปลี่ยนรหัสผ่าน/.test(blocked.error), 'must change password first');
+  assert(!DCC.handle({ action: 'changePassword', token: t, payload: { oldPassword: 'Temp1234', newPassword: 'Temp1234' } }, db).ok);
+  assert(DCC.handle({ action: 'changePassword', token: t, payload: { oldPassword: 'Temp1234', newPassword: 'NewPass99' } }, db).ok);
+  assert(DCC.handle({ action: 'listDocuments', token: t }, db).ok);
+  var u = db.t.Users.filter(function (x) { return x.username === 'pd.new'; })[0];
+  assert.equal(u.empCode, '0042');
+  assert.notEqual(u.passwordHash, db.hash('NewPass99'), 'salted');
+  ok(as('dcc', 'resetPassword', { userId: u.id, tempPassword: 'Reset1234' }));
+  var l2 = DCC.handle({ action: 'login', payload: { username: 'pd.new', password: 'Reset1234' } }, db);
+  assert(l2.ok && l2.data.forcePasswordChange);
+  bad(as('op', 'resetPassword', { userId: u.id, tempPassword: 'Reset1234' }), /DCC/);
+  // ปิดบัญชี → session เดิมใช้ไม่ได้
+  ok(as('dcc', 'saveUser', { id: u.id, username: 'pd.new', name: 'พนักงานใหม่', dept: 'PD', role: 'user', active: 'N' }));
+  assert.equal(DCC.handle({ action: 'me', token: l2.data.token }, db).error, 'SESSION_EXPIRED');
+  // ต้องมี admin อย่างน้อย 1 คน
+  bad(as('dcc', 'saveUser', { id: 'u-dcc', username: 'dcc', name: 'dcc', dept: 'QA', role: 'user' }), /ตัวเอง/);
+  // logout
+  ok(as('op', 'logout'));
+  assert.equal(DCC.handle({ action: 'me', token: null }, db).error, 'SESSION_EXPIRED');
+  assert.deepEqual(ok(as('dcc', 'listEmployees')), []);
 });
 
 console.log('\n' + passed + ' tests passed');

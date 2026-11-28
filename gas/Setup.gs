@@ -1,15 +1,21 @@
 /**
  * ATi-DCC & Standard System — ติดตั้ง / ซ่อม / นำเข้าข้อมูล
  *
- * 1) setup()              รันครั้งแรก (และรันซ้ำได้เมื่ออัปเดตเวอร์ชัน — จะเพิ่มแท็บ/คอลัมน์ที่ขาด ไม่ลบข้อมูลเดิม)
+ * 1) setupSystem()        รันครั้งแรก (และรันซ้ำได้เมื่ออัปเดตเวอร์ชัน — จะเพิ่มแท็บ/คอลัมน์ที่ขาด ไม่ลบข้อมูลเดิม)
+ *                         สร้าง Sheet "ATi DCC DB" + บัญชี admin / Admin@12345 (บังคับเปลี่ยนรหัสผ่านเมื่อเข้าครั้งแรก)
  * 2) importMasterList()   นำเข้าทะเบียนเอกสารเดิมจากแท็บ Import_MasterList
- * 3) resetAdminPin()      ตั้ง PIN ใหม่ให้บัญชีผู้ดูแล กรณีลืม
+ * 3) resetAdminPassword() รีเซ็ตรหัสผ่าน admin กลับเป็น Admin@12345 กรณีลืม
+ *
+ * ถ้ามี Sheet ฐานข้อมูลอยู่แล้ว ให้ตั้ง Script Property DCC_SPREADSHEET_ID ก่อนรัน
+ * ระบบอ่านรายชื่อพนักงานจากชีต HR_Employees ของระบบ HR (Script Property HR_SPREADSHEET_ID — มีค่าเริ่มต้นแล้ว)
  *
  * ถ้าต้องการเก็บไฟล์ใน Shared Drive ของ DCC: ก่อนรัน setup ให้ตั้ง Script Property
  *   ROOT_FOLDER_ID = รหัสโฟลเดอร์ใน Shared Drive (ส่วนท้ายของ URL โฟลเดอร์)
  */
 
 var APP_NAME = 'ATi-DCC & Standard System';
+var DEFAULT_ADMIN_USERNAME = 'admin';
+var DEFAULT_ADMIN_PASSWORD = 'Admin@12345'; // เหมือนระบบ ATi Training — ระบบบังคับเปลี่ยนเมื่อเข้าครั้งแรก
 
 /** ค่าเริ่มต้นตามนโยบาย ATi (พ.ย. 2569) — แก้ได้ภายหลังในหน้า ตั้งค่าระบบ > ประเภทเอกสาร
  *  [รหัส, ชื่อไทย, English, รอบทบทวน(เดือน; 0 = ไม่กำหนด), เก็บหลังยกเลิก(ปี), ผู้ตรวจสอบ, ผู้อนุมัติ] */
@@ -30,7 +36,10 @@ var IMPORT_SHEET = 'Import_MasterList';
 var IMPORT_HEAD = ['docNo', 'title', 'type', 'dept', 'currentRev', 'effectiveDate', 'owner', 'reviewYears',
   'confidentiality', 'source', 'distributeTo', 'symbol', 'result'];
 
-function setup() {
+/** ชื่อเดิม — เรียก setupSystem */
+function setup() { return setupSystem(); }
+
+function setupSystem() {
   var sp = PropertiesService.getScriptProperties();
   var p = sp.getProperties();
   var out = [];
@@ -46,19 +55,19 @@ function setup() {
   });
 
   // ---- ไฟล์ฐานข้อมูล (Google Sheets)
-  var core = p.DB_CORE_ID ? SpreadsheetApp.openById(p.DB_CORE_ID) : createBook_('ATi-DCC DB — Core', root);
-  var logs = p.DB_LOG_ID ? SpreadsheetApp.openById(p.DB_LOG_ID) : createBook_('ATi-DCC DB — Logs', root);
-  core.setSpreadsheetTimeZone('Asia/Bangkok'); logs.setSpreadsheetTimeZone('Asia/Bangkok');
-  sp.setProperties({ DB_CORE_ID: core.getId(), DB_LOG_ID: logs.getId() });
+  var book = p.DCC_SPREADSHEET_ID ? SpreadsheetApp.openById(p.DCC_SPREADSHEET_ID) : createBook_('ATi DCC DB', root);
+  book.setSpreadsheetTimeZone('Asia/Bangkok');
+  sp.setProperty('DCC_SPREADSHEET_ID', book.getId());
   if (!p.REMIND_DAYS) sp.setProperty('REMIND_DAYS', '30');
-  if (!p.SESSION_HOURS) sp.setProperty('SESSION_HOURS', '12');
 
   Object.keys(DCC.TABLES).forEach(function (t) {
-    var added = ensureTable_(t === 'Logs' ? logs : core, t, DCC.TABLES[t]);
-    if (added) out.push('แท็บ ' + t + ': ' + added);
+    if (SheetDb.NOT_IN_SHEETS[t]) return;
+    var name = SheetDb.sheetName(t);
+    var added = ensureTable_(book, name, DCC.TABLES[t]);
+    if (added) out.push('แท็บ ' + name + ': ' + added);
   });
-  ensureTable_(core, IMPORT_SHEET, IMPORT_HEAD);
-  [core, logs].forEach(removeDefaultSheet_);
+  ensureTable_(book, IMPORT_SHEET, IMPORT_HEAD);
+  removeDefaultSheet_(book);
 
   // ---- ข้อมูลเริ่มต้น
   var db = SheetDb.open();
@@ -73,12 +82,13 @@ function setup() {
     out.push('สร้างแผนกเริ่มต้น ' + SEED_DEPTS.map(function (r) { return r[0]; }).join(', ') + ' — เพิ่มแผนกที่เหลือในหน้าตั้งค่า');
   }
   if (!db.all('Users').length) {
-    var pin = randomPin_();
+    var salt = db.uuid();
     db.insert('Users', {
-      id: db.uuid(), empCode: 'admin', name: 'ผู้ดูแลระบบ DCC', email: Session.getEffectiveUser().getEmail(),
-      dept: 'MG', role: 'admin', pinHash: db.hash('admin:' + pin), active: 'Y', createdAt: new Date().toISOString()
+      id: db.uuid(), username: DEFAULT_ADMIN_USERNAME, name: 'ผู้ดูแลระบบ DCC', email: Session.getEffectiveUser().getEmail(),
+      dept: 'MG', role: 'admin', empCode: '', passwordHash: db.hash(DEFAULT_ADMIN_PASSWORD + salt), salt: salt,
+      forceChange: 'Y', active: 'Y', createdAt: new Date().toISOString()
     });
-    out.push('สร้างบัญชีผู้ดูแล — รหัสพนักงาน: admin  PIN: ' + pin + '  (เข้าระบบแล้วเปลี่ยน PIN และเพิ่มบัญชีจริงทันที)');
+    out.push('สร้างบัญชีผู้ดูแล — ชื่อผู้ใช้: ' + DEFAULT_ADMIN_USERNAME + '  รหัสผ่าน: ' + DEFAULT_ADMIN_PASSWORD + '  (ระบบจะบังคับเปลี่ยนรหัสผ่านเมื่อเข้าครั้งแรก)');
   }
 
   // ---- งานอัตโนมัติ
@@ -89,8 +99,7 @@ function setup() {
   ScriptApp.newTrigger('nightlyMaintenance').timeBased().everyDays(1).atHour(1).inTimezone('Asia/Bangkok').create();
   out.push('ตั้งงานอัตโนมัติ: เตือนทุกวัน 07:00, สำรองข้อมูลทุกคืน 01:00');
 
-  out.push('ฐานข้อมูล Core: ' + core.getUrl());
-  out.push('ฐานข้อมูล Logs: ' + logs.getUrl());
+  out.push('ฐานข้อมูล: ' + book.getUrl());
   out.push('โฟลเดอร์ระบบ: ' + root.getUrl());
   out.push('ขั้นต่อไป: Deploy > New deployment > Web app (Execute as: Me, Who has access: Anyone) แล้วนำ URL /exec ไปตั้งเป็น GAS_URL ใน Vercel');
   if (!PropertiesService.getScriptProperties().getProperty('APP_URL')) out.push('อย่าลืมตั้ง Script Property APP_URL = URL หน้าเว็บบน Vercel (ใช้ทำลิงก์ในอีเมล)');
@@ -104,7 +113,7 @@ function importMasterList() {
   lock.waitLock(30000);
   try {
     var db = SheetDb.open();
-    var actor = (db.all('Users').filter(function (u) { return u.role === 'admin' && u.active !== 'N'; })[0] || {}).empCode || 'SYSTEM';
+    var actor = (db.all('Users').filter(function (u) { return u.role === 'admin' && u.active !== 'N'; })[0] || {}).username || 'SYSTEM';
     var r = importMasterList_(actor);
     var summary = 'นำเข้าสำเร็จ ' + r.imported + ' ฉบับ · ไม่สำเร็จ ' + r.failed + ' ฉบับ (ดูคอลัมน์ result)';
     Logger.log(summary);
@@ -118,7 +127,7 @@ function importMasterList() {
 function importMasterList_(actor) {
   {
     var p = PropertiesService.getScriptProperties().getProperties();
-    var sh = SpreadsheetApp.openById(p.DB_CORE_ID).getSheetByName(IMPORT_SHEET);
+    var sh = SpreadsheetApp.openById(p.DCC_SPREADSHEET_ID).getSheetByName(IMPORT_SHEET);
     var values = sh.getDataRange().getValues();
     var head = values[0].map(String), resCol = head.indexOf('result');
     var db = SheetDb.open();
@@ -137,17 +146,17 @@ function importMasterList_(actor) {
   }
 }
 
-/** ตั้ง PIN ใหม่ให้บัญชี admin (หรือรหัสพนักงานที่ระบุ) — ดู PIN ใหม่ใน Execution log */
-function resetAdminPin(empCode) {
-  empCode = empCode || 'admin';
+/** รีเซ็ตรหัสผ่าน admin (หรือชื่อผู้ใช้ที่ระบุ) กลับเป็น Admin@12345 และบังคับเปลี่ยนเมื่อเข้าครั้งถัดไป */
+function resetAdminPassword(username) {
+  username = String(username || DEFAULT_ADMIN_USERNAME).toLowerCase();
   var db = SheetDb.open();
-  var u = db.all('Users').filter(function (x) { return x.empCode === empCode; })[0];
-  if (!u) throw new Error('ไม่พบผู้ใช้ ' + empCode);
-  var pin = randomPin_();
-  db.update('Users', 'id', u.id, { pinHash: db.hash(empCode + ':' + pin), active: 'Y' });
-  CacheService.getScriptCache().remove('fail:' + empCode.toLowerCase());
-  Logger.log('PIN ใหม่ของ ' + empCode + ': ' + pin);
-  return pin;
+  var u = db.all('Users').filter(function (x) { return String(x.username).toLowerCase() === username; })[0];
+  if (!u) throw new Error('ไม่พบผู้ใช้ ' + username);
+  var salt = db.uuid();
+  db.update('Users', 'id', u.id, { passwordHash: db.hash(DEFAULT_ADMIN_PASSWORD + salt), salt: salt, forceChange: 'Y', active: 'Y' });
+  CacheService.getScriptCache().remove('fail:' + username);
+  Logger.log('รีเซ็ตรหัสผ่านของ ' + u.username + ' เป็น ' + DEFAULT_ADMIN_PASSWORD + ' แล้ว (ต้องเปลี่ยนเมื่อเข้าระบบ)');
+  return DEFAULT_ADMIN_PASSWORD;
 }
 
 // ------------------------------------------------------------------ helpers
@@ -181,8 +190,4 @@ function removeDefaultSheet_(ss) {
   ss.getSheets().forEach(function (sh) {
     if (/^(Sheet1|แผ่น1|ชีต1)$/.test(sh.getName()) && sh.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(sh);
   });
-}
-function randomPin_() {
-  var s = ''; for (var i = 0; i < 6; i++) s += Math.floor(Math.random() * 10);
-  return s;
 }

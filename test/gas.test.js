@@ -98,7 +98,8 @@ var sandbox = {
     formatDate: function (d, tz, f) { var x = new Date(d.getTime() + 7 * 3600e3).toISOString(); return f === 'yyyy-MM-dd' ? x.slice(0, 10) : x.slice(0, 10) + ' ' + x.slice(11, 13) + x.slice(14, 16); },
     newBlob: function (bytes, mime, name) { return makeBlob(bytes, mime, name); },
     base64Decode: function (s) { return Array.from(Buffer.from(s, 'base64')); },
-    base64Encode: function (b) { return Buffer.from(b).toString('base64'); }
+    base64Encode: function (b) { return Buffer.from(b).toString('base64'); },
+    sleep: function (ms) { sandbox.slept = (sandbox.slept || 0) + ms; }
   },
   MailApp: { getRemainingDailyQuota: function () { return 100; }, sendEmail: function (o) { mails.push(o); } },
   ScriptApp: {
@@ -122,50 +123,87 @@ function api(req) { return JSON.parse(sandbox.api(JSON.stringify(req))); }
 function ok(r) { assert(r.ok, 'expected ok: ' + r.error); return r.data; }
 
 // ------------------------------------------------------------ tests
-var pin;
-test('setup creates folders, both databases, all tables, seeds and triggers', function () {
-  var out = run('setup()');
-  pin = /PIN: (\d{6})/.exec(out)[1];
+// ทะเบียนพนักงานของระบบ HR (HR_Employees: id, data JSON)
+var hrBook = new FakeBook('HR Data'), hrSheet = hrBook.insertSheet('HR_Employees');
+hrSheet.data = [['id', 'data'],
+  ['e1', JSON.stringify({ empCode: 'AT0042', prefix: 'นาย', firstName: 'สมชาย', lastName: 'ผลิตไว', nickname: 'ชาย', department: 'PR', position: 'หัวหน้าส่วน', email: 'pr@ati', status: 'Active', salary: 99999 })],
+  ['e2', JSON.stringify({ empCode: 'AT0099', firstName: 'ลาออก', lastName: 'แล้ว', status: 'Resigned' })],
+  ['e3', 'not json']];
+
+var DB;
+test('setupSystem creates one "ATi DCC DB" with System_*/DCC_* sheets, default admin and triggers', function () {
+  var out = run('setupSystem()');
+  assert(/ชื่อผู้ใช้: admin\s+รหัสผ่าน: Admin@12345/.test(out), out);
   assert(/GAS_URL/.test(out) && /APP_URL/.test(out), 'setup tells next steps for Vercel');
   props.APP_URL = 'https://ati-dcc.vercel.app';
-  assert(props.DB_CORE_ID && props.DB_LOG_ID && props.FILES_FOLDER_ID && props.BACKUP_FOLDER_ID);
-  var core = driveFiles[props.DB_CORE_ID].book, logs = driveFiles[props.DB_LOG_ID].book;
-  ['Users', 'Departments', 'DocTypes', 'Documents', 'Revisions', 'DARs', 'Distribution', 'DocReviews', 'TrainingTasks', 'Sessions', 'Import_MasterList']
-    .forEach(function (t) { assert(core.getSheetByName(t), 'missing ' + t); });
-  assert(logs.getSheetByName('Logs'));
-  assert(!core.getSheetByName('Sheet1'));
-  assert.equal(core.getSheetByName('DocTypes').getLastRow(), 7);
+  props.HR_SPREADSHEET_ID = hrBook.id;
+  assert(props.DCC_SPREADSHEET_ID && props.FILES_FOLDER_ID && props.BACKUP_FOLDER_ID);
+  DB = driveFiles[props.DCC_SPREADSHEET_ID].book;
+  assert.equal(DB.name, 'ATi DCC DB');
+  ['System_Users', 'System_AuditLog', 'DCC_Departments', 'DCC_DocTypes', 'DCC_Documents', 'DCC_Revisions', 'DCC_DARs', 'DCC_Distribution', 'DCC_DocReviews', 'DCC_TrainingTasks', 'Import_MasterList']
+    .forEach(function (t) { assert(DB.getSheetByName(t), 'missing ' + t); });
+  assert(!DB.getSheetByName('DCC_Sessions') && !DB.getSheetByName('Sessions'), 'sessions live in CacheService');
+  assert(!DB.getSheetByName('Sheet1'));
+  assert.equal(DB.getSheetByName('DCC_DocTypes').getLastRow(), 7);
+  var head = DB.getSheetByName('System_Users').data[0];
+  ['username', 'passwordHash', 'salt', 'forceChange'].forEach(function (c) { assert(head.indexOf(c) >= 0, c); });
   assert.equal(triggers.length, 2);
 });
 
 test('setup is safe to re-run and adds new columns without touching data', function () {
-  var core = driveFiles[props.DB_CORE_ID].book, sh = core.getSheetByName('Users');
-  var before = sh.getLastRow();
-  var docSheet = core.getSheetByName('Documents');
+  var sh = DB.getSheetByName('System_Users'), before = sh.getLastRow();
+  var docSheet = DB.getSheetByName('DCC_Documents');
   docSheet.data[0] = docSheet.data[0].filter(function (h) { return h !== 'source'; }); // จำลองฐานข้อมูลรุ่นเก่า
   var out = run('setup()');
-  assert(!/PIN:/.test(out), 'must not create a second admin');
+  assert(!/รหัสผ่าน: Admin/.test(out), 'must not create a second admin');
   assert.equal(sh.getLastRow(), before);
   assert(docSheet.data[0].indexOf('source') >= 0);
   assert.equal(triggers.length, 2);
 });
 
 var token;
-test('login through api(), PIN lockout after 5 failures', function () {
-  for (var i = 0; i < 5; i++) assert(!api({ action: 'login', payload: { empCode: 'admin', pin: '000000' } }).ok);
-  var r = api({ action: 'login', payload: { empCode: 'admin', pin: pin } });
-  assert(/15 นาที/.test(r.error), r.error);
-  run("resetAdminPin('admin')");
-  pin = /PIN ใหม่ของ admin: (\d{6})/.exec(sandbox.Logger.lines.slice(-1)[0])[1];
-  token = ok(api({ action: 'login', payload: { empCode: 'admin', pin: pin } })).token;
+test('login like ATi Training: admin/Admin@12345 → forced change, lockout after 5 failures, sleep on failure', function () {
+  var r = ok(api({ action: 'login', payload: { username: 'Admin', password: 'Admin@12345' } }));
+  assert.equal(r.forcePasswordChange, true);
+  assert(cacheStore['TOKEN_' + r.token], 'session stored in CacheService');
+  assert(/เปลี่ยนรหัสผ่าน/.test(api({ action: 'bootstrap', token: r.token }).error), 'blocked until password changed');
+  assert(!api({ action: 'changePassword', token: r.token, payload: { oldPassword: 'Admin@12345', newPassword: 'short' } }).ok);
+  ok(api({ action: 'changePassword', token: r.token, payload: { oldPassword: 'Admin@12345', newPassword: 'Dcc2569ok' } }));
+  ok(api({ action: 'bootstrap', token: r.token }));
+  ok(api({ action: 'logout', token: r.token }));
+  assert(!cacheStore['TOKEN_' + r.token]);
+  sandbox.slept = 0;
+  for (var i = 0; i < 5; i++) assert(/ไม่ถูกต้อง/.test(api({ action: 'login', payload: { username: 'admin', password: 'wrong1234' } }).error));
+  assert.equal(sandbox.slept, 2500);
+  var locked = api({ action: 'login', payload: { username: 'admin', password: 'Dcc2569ok' } });
+  assert(/15 นาที/.test(locked.error), locked.error);
+  run("resetAdminPassword()");
+  assert(/Admin@12345/.test(sandbox.Logger.lines.slice(-1)[0]));
+  r = ok(api({ action: 'login', payload: { username: 'admin', password: 'Admin@12345' } }));
+  assert.equal(r.forcePasswordChange, true);
+  ok(api({ action: 'changePassword', token: r.token, payload: { oldPassword: 'Admin@12345', newPassword: 'Dcc2569ok' } }));
+  token = r.token;
 });
 
+test('employee list comes from the HR system (no resigned, no extra fields)', function () {
+  var emps = ok(api({ action: 'listEmployees', token: token }));
+  assert.equal(emps.length, 1);
+  assert.equal(emps[0].empCode, 'AT0042');
+  assert.equal(emps[0].name, 'นาย สมชาย ผลิตไว');
+  assert.equal(emps[0].salary, undefined, 'must not leak HR fields');
+});
+
+function newUser(username, role, pw) {
+  ok(api({ action: 'saveUser', token: token, payload: { username: username, name: username, dept: 'PR', role: role, tempPassword: 'Temp1234', email: username + '@ati' } }));
+  var r = ok(api({ action: 'login', payload: { username: username, password: 'Temp1234' } }));
+  ok(api({ action: 'changePassword', token: r.token, payload: { oldPassword: 'Temp1234', newPassword: pw } }));
+  return r.token;
+}
+var t2;
 test('full DAR flow persists strings correctly in Sheets (Rev 00, dates, formulas)', function () {
   ok(api({ action: 'saveDepartment', token: token, payload: { code: 'PR', nameTh: 'ผลิต' } }));
-  ok(api({ action: 'saveUser', token: token, payload: { empCode: '0042', name: 'หัวหน้าผลิต', dept: 'PR', role: 'reviewer', pin: '1111', email: 'pr@ati' } }));
-  ok(api({ action: 'saveUser', token: token, payload: { empCode: '0043', name: 'ผจก.ผลิต', dept: 'PR', role: 'manager', pin: '2222' } }));
-  var t2 = ok(api({ action: 'login', payload: { empCode: '0042', pin: '1111' } })).token;
-  var t3 = ok(api({ action: 'login', payload: { empCode: '0043', pin: '2222' } })).token;
+  t2 = newUser('pr.head', 'reviewer', 'Head1234');
+  var t3 = newUser('pr.mgr', 'manager', 'Mgr12345');
   var file = { name: 'wi.pdf', mime: 'application/pdf', data: Buffer.from('%PDF-1.4 test').toString('base64') };
   var dar = ok(api({ action: 'createDAR', token: t2, payload: { reqType: 'NEW', title: '=HYPERLINK("x")', type: 'WI', dept: 'PR', reason: '+1 สูตร', file: file, distributeTo: ['PR'] } }));
   ok(api({ action: 'reviewDAR', token: t2, payload: { id: dar.id, decision: 'approve' } }));
@@ -174,23 +212,21 @@ test('full DAR flow persists strings correctly in Sheets (Rev 00, dates, formula
   var r = ok(api({ action: 'completeTraining', token: t2, payload: { id: d.training[0].id, ref: 'TR-69-001' } }));
   assert.equal(r.released.docNo, 'WI-PR-01');
   assert.equal(r.released.rev, '00');
-  // อ่านกลับจากชีตจริง: ค่าเป็นข้อความ
   var docs = ok(api({ action: 'listDocuments', token: token }));
   assert.equal(docs[0].currentRev, '00');
   assert.equal(docs[0].title, '=HYPERLINK("x")');
+  assert.equal(docs[0].owner, 'pr.head');
   assert(/^\d{4}-\d{2}-\d{2}$/.test(docs[0].nextReviewDate));
-  // เปิดไฟล์ผ่านระบบ
   var f = ok(api({ action: 'getFile', token: t2, payload: { fileId: docs[0].fileId } }));
   assert.equal(Buffer.from(f.data, 'base64').toString(), '%PDF-1.4 test');
-  // log อยู่ในไฟล์ Logs แยก
-  var logSheet = driveFiles[props.DB_LOG_ID].book.getSheetByName('Logs');
+  var logSheet = DB.getSheetByName('System_AuditLog');
   assert(logSheet.getLastRow() > 5);
   assert(mails.length > 0);
   assert(/ati-dcc\.vercel\.app\/#\/dar\//.test(JSON.stringify(mails)), 'email deep link points to Vercel page');
 });
 
 test('import master list from sheet, with Buddhist-year dates', function () {
-  var sh = driveFiles[props.DB_CORE_ID].book.getSheetByName('Import_MasterList');
+  var sh = DB.getSheetByName('Import_MasterList');
   sh.appendRow(['PD-MG-01', 'การควบคุมเอกสาร', 'PD', 'MG', '08', '01/06/2568', 'admin', '', 'B', '', 'MG,PR', '●', '']);
   sh.appendRow(['FM-MG-03', 'ทะเบียนเอกสาร', 'FM', 'MG', '02', '2025-06-01', 'admin', '2', 'B', '', 'MG', '◐', '']);
   sh.appendRow(['WI-XX-01', 'แผนกไม่มี', 'WI', 'XX', '00', '2025-06-01', '', '', '', '', '', '', '']);
@@ -215,24 +251,19 @@ test('cached small tables are invalidated on write', function () {
   assert(b.departments.some(function (d) { return d.code === 'QA'; }));
 });
 
-test('nightly maintenance backs up and clears expired sessions', function () {
-  var sess = driveFiles[props.DB_CORE_ID].book.getSheetByName('Sessions');
-  sess.appendRow(['old-token', 'u', '2020-01-01T00:00:00.000Z']);
-  var before = sess.getLastRow();
+test('nightly maintenance backs up the single database file', function () {
   run('nightlyMaintenance()');
-  assert.equal(sess.getLastRow(), before - 1);
-  var backups = Object.keys(driveFiles).filter(function (k) { return /^Backup /.test(driveFiles[k].name || ''); });
-  assert.equal(backups.length, 2);
+  var backups = Object.keys(driveFiles).filter(function (k) { return /^Backup .*ATi DCC DB$/.test(driveFiles[k].name || ''); });
+  assert.equal(backups.length, 1);
   ok(api({ action: 'me', token: token })); // ยังใช้ token เดิมได้
 });
 
 test('import from the web page (admin only) and doGet points to Vercel', function () {
-  var sh = driveFiles[props.DB_CORE_ID].book.getSheetByName('Import_MasterList');
+  var sh = DB.getSheetByName('Import_MasterList');
   sh.appendRow(['FM-EN-07', 'ประวัติการซ่อมเครื่องจักร', 'FM', 'EN', '02', '2025-09-15', '', '', 'B', '', 'EN', '◐', '']);
   var r = ok(api({ action: 'importMasterList', token: token }));
   assert.equal(r.imported, 1);
   assert(Array.isArray(r.errors));
-  var t2 = ok(api({ action: 'login', payload: { empCode: '0042', pin: '1111' } })).token;
   assert(/เฉพาะผู้ควบคุม/.test(api({ action: 'importMasterList', token: t2 }).error));
   assert(!api({ action: 'importMasterList', token: 'bad' }).ok);
   var o = run('doGet()');

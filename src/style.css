@@ -147,9 +147,24 @@ textarea { min-height: 80px; resize: vertical; }
 /* login */
 .login-wrap { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: linear-gradient(135deg, #0b3d91 0%, #0f4fb3 55%, #00a3a1 140%); }
 .login { width: 100%; max-width: 400px; background: #fff; border-radius: 14px; padding: 32px 30px; box-shadow: 0 20px 50px rgba(0,0,0,.25); }
-.login .mark { font-family: var(--font-en); font-weight: 700; font-size: 28px; color: var(--brand); }
-.login .mark span { color: var(--accent); }
-.login form { display: grid; gap: 14px; margin-top: 22px; }
+.login { border-top: 4px solid var(--brand); }
+.login .brand-row { display: flex; align-items: center; gap: 12px; }
+.ati-badge { background: linear-gradient(180deg,#e9edf2,#b9c1cc); border-radius: 6px; padding: 3px; display: flex; flex-shrink: 0; }
+.ati-badge b { background: var(--brand); color: #fff; font-family: var(--font-en); font-weight: 700; font-size: 16px; line-height: 28px; letter-spacing: .08em; padding: 0 10px; border-radius: 3px; }
+.login .sys { font-family: var(--font-en); font-weight: 700; font-size: 14px; letter-spacing: .06em; color: #0f172a; }
+.login .co { font-size: 11px; color: #64748b; }
+.login .tag { margin-top: 16px; font-size: 12px; font-weight: 600; color: var(--brand); }
+.login .tag-sub { font-size: 11px; color: #94a3b8; }
+.login .foot { margin-top: 20px; text-align: center; font-size: 11px; color: #94a3b8; }
+.login form { display: grid; gap: 12px; margin-top: 22px; }
+.login .row2 { display: flex; gap: 8px; } .login .row2 .btn { flex: 1; justify-content: center; }
+.btn-block { width: 100%; justify-content: center; }
+.login-err { font-size: 12px; color: #e11d48; background: #fff1f2; border: 1px solid #ffe4e6; border-radius: 8px; padding: 8px 12px; }
+.login-err[hidden] { display: none; }
+.emp-pick { position: relative; }
+.emp-list { position: absolute; z-index: 5; left: 0; right: 0; top: 100%; margin-top: 2px; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.12); max-height: 240px; overflow: auto; }
+.emp-list[hidden] { display: none; }
+.emp-list div { padding: 7px 10px; cursor: pointer; font-size: 13px; } .emp-list div[data-i]:hover { background: var(--brand-soft); }
 .demo-users { margin-top: 18px; border-top: 1px dashed var(--line); padding-top: 14px; font-size: 12px; color: var(--ink-2); }
 .demo-users button { border: 1px solid var(--line); background: #fafbfd; border-radius: 6px; padding: 4px 8px; margin: 3px 4px 0 0; font: inherit; font-size: 12px; cursor: pointer; }
 .demo-users button:hover { border-color: var(--brand-2); }

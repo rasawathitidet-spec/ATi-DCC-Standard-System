@@ -4,7 +4,8 @@
  */
 var DCCMock = (function () {
   'use strict';
-  var KEY = 'ati-dcc-demo-v2';
+  var KEY = 'ati-dcc-demo-v3';
+  var DEMO_PASSWORD = 'Demo1234'; // รหัสผ่านของทุกบัญชีในโหมดเดโม
 
   function sha256(str) {
     function rr(v, a) { return (v >>> a) | (v << (32 - a)); }
@@ -86,7 +87,11 @@ var DCCMock = (function () {
       ['qa01', 'อรทัย ตรวจละเอียด', 'QA', 'reviewer'], ['op01', 'มานพ ขยันยิ่ง', 'PR', 'user']
     ];
     t.Users = users.map(function (r, i) {
-      return { id: 'u' + (i + 1), empCode: r[0], name: r[1], email: r[0] + '@example.com', dept: r[2], role: r[3], pinHash: sha256(r[0] + ':1234'), active: 'Y', createdAt: nowIso };
+      var salt = 'demo-' + r[0];
+      return {
+        id: 'u' + (i + 1), username: r[0], name: r[1], email: r[0] + '@example.com', dept: r[2], role: r[3], empCode: 'AT' + U.pad(i + 101, 4),
+        passwordHash: sha256(DEMO_PASSWORD + salt), salt: salt, forceChange: 'N', active: 'Y', createdAt: nowIso
+      };
     });
 
     // docNo, title, dept, owner, rev, effectiveDaysAgo, ชั้นความลับ, แหล่งที่มา (เอกสารภายนอก)
@@ -200,12 +205,17 @@ var DCCMock = (function () {
         return { id: id, url: '' };
       },
       readFile: function (id) { return id === 'sample' ? SAMPLE_PDF : (files[id] || null); },
+      hrEmployees: function () {
+        return t.Users.map(function (u) { return { empCode: u.empCode, name: u.name, nickname: '', department: u.dept, position: u.role, email: u.email }; })
+          .concat([{ empCode: 'AT0201', name: 'นางสาว ปวีณา ใจดี', nickname: 'ปุ้ย', department: 'QC', position: 'QC Inspector', email: '' },
+            { empCode: 'AT0202', name: 'นาย ศักดิ์ชัย แข็งแรง', nickname: 'ชัย', department: 'PR', position: 'Operator', email: '' }]);
+      },
       notify: function (emails, subject) { if (window.console) console.info('[DEMO email]', emails.join(', '), subject); }
     };
   }
 
   return {
-    createDb: createDb, sha256: sha256,
+    createDb: createDb, sha256: sha256, DEMO_PASSWORD: DEMO_PASSWORD,
     reset: function () { try { localStorage.removeItem(KEY); } catch (e) { } }
   };
 })();
