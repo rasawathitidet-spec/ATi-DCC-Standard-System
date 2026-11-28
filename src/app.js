@@ -160,42 +160,64 @@
     dar: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4',
     dist: 'M8 7h12M8 12h12M8 17h12M4 7h.01M4 12h.01M4 17h.01',
     review: 'M12 8v4l3 3M21 12a9 9 0 11-18 0 9 9 0 0118 0z',
+    todo: 'M9 11l3 3 8-8M20 12v7a2 2 0 01-2 2H6a2 2 0 01-2-2V5a2 2 0 012-2h9',
+    chart: 'M11 3.05A9 9 0 1020.95 13H11V3.05zM15 3.5A9 9 0 0120.5 9H15V3.5z',
+    plus: 'M12 5v14M5 12h14',
+    menu: 'M4 6h16M4 12h16M4 18h16',
+    key: 'M15 7a3 3 0 11-3 3M15 7a3 3 0 00-3 3M12 10l-8 8v2h3l1-1v-2h2v-2h2l1.5-1.5',
+    out: 'M15 17l5-5-5-5M20 12H9M12 21H5a2 2 0 01-2-2V5a2 2 0 012-2h7',
     admin: 'M10.3 4.3a1.7 1.7 0 013.4 0 1.7 1.7 0 002.6 1.1 1.7 1.7 0 012.4 2.4 1.7 1.7 0 001 2.5 1.7 1.7 0 010 3.4 1.7 1.7 0 00-1 2.6 1.7 1.7 0 01-2.4 2.4 1.7 1.7 0 00-2.6 1 1.7 1.7 0 01-3.4 0 1.7 1.7 0 00-2.5-1 1.7 1.7 0 01-2.4-2.4 1.7 1.7 0 00-1.1-2.6 1.7 1.7 0 010-3.4 1.7 1.7 0 001.1-2.5 1.7 1.7 0 012.4-2.4 1.7 1.7 0 002.5-1.1zM15 12a3 3 0 11-6 0 3 3 0 016 0z'
   };
   function icon(n) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' + I[n] + '"/></svg>'; }
 
-  // ------------------------------------------------------------ shell
+  // ------------------------------------------------------------ shell (แถบเมนูด้านบน + แถบล่างบนมือถือ)
   function shell(active, inner) {
     var u = me(), c = S.counts || {};
+    var todoCount = S.todoCount || 0;
     var nav = [
-      ['#/', 'home', 'ภาพรวม'],
+      ['#/', 'todo', 'งานของฉัน', todoCount],
       ['#/documents', 'docs', 'ทะเบียนเอกสาร'],
-      ['#/dars', 'dar', 'คำขอ (DAR)', c.myActions],
-      ['#/distribution', 'dist', 'ควบคุมสำเนา', isAdmin() ? c.pendingRecall : 0],
-      ['#/reviews', 'review', 'ทบทวน / จัดเก็บ', c.overdue]
+      ['#/dars', 'dar', 'คำขอ (DAR)'],
+      ['#/distribution', 'dist', 'ควบคุมสำเนา'],
+      ['#/reviews', 'review', 'ทบทวน / จัดเก็บ', c.overdue],
+      ['#/dashboard', 'chart', 'Dashboard']
     ];
-    if (isAdmin()) nav.push(['#/admin', 'admin', 'ตั้งค่าระบบ']);
-    return '<div class="layout"><aside class="sidebar" id="sidebar"><div class="logo"><div class="mark">ATi <span>DCC</span></div><div class="sub">&amp; Standard System</div></div>' +
+    if (isAdmin()) nav.push(['#/admin', 'admin', 'ตั้งค่า']);
+    var tabs = [['#/', 'todo', 'งานของฉัน', todoCount], ['#/documents', 'docs', 'เอกสาร'], ['#/dar-new', 'plus', 'ยื่นคำขอ'], ['#/dars', 'dar', 'คำขอ'], ['', 'menu', 'เมนู']];
+    var initials = String(u.name || u.username || '?').replace(/^(นาย|นางสาว|นาง)\s*/, '').trim().charAt(0);
+    return '<div class="app-shell"><header class="topnav"><div class="topnav-in">' +
+      '<a class="brand" href="#/"><span class="ati-badge"><b>ATi</b></span><span class="brand-t"><b>DCC SYSTEM</b><small>&amp; Standard System</small></span></a>' +
       '<nav class="nav">' + nav.map(function (n) {
         return '<a href="' + n[0] + '" class="' + (active === n[0] ? 'active' : '') + '">' + icon(n[1]) + '<span>' + n[2] + '</span>' + (n[3] ? '<span class="count">' + n[3] + '</span>' : '') + '</a>';
       }).join('') + '</nav>' +
-      '<div class="side-foot"><div class="who">' + h(u.name) + '</div><div class="role">' + h(u.username) + ' · ' + h(u.dept) + ' · ' + h(S.boot.roles[u.role] || u.role) + '</div>' +
-      '<div class="links"><a data-act="pw">เปลี่ยนรหัสผ่าน</a><a data-act="logout">ออกจากระบบ</a></div></div></aside>' +
-      '<div class="main"><div class="topbar"><button data-act="menu" aria-label="เมนู">☰</button><span class="mark">ATi-DCC</span></div>' +
+      '<div class="who-wrap"><button class="who-btn" data-act="usermenu" aria-label="บัญชีของฉัน"><span class="avatar">' + h(initials) + '</span><span class="who-t"><b>' + h(u.name) + '</b><small>' + h(S.boot.roles[u.role] || u.role) + ' · ' + h(u.dept) + '</small></span></button>' +
+      '<div class="user-menu" id="umenu" hidden><div class="um-head"><b>' + h(u.name) + '</b><div class="small muted">' + h(u.username) + (u.empCode ? ' · ' + h(u.empCode) : '') + '</div></div>' +
+      '<a data-act="pw">เปลี่ยนรหัสผ่าน</a><a data-act="logout">ออกจากระบบ</a></div></div>' +
+      '</div></header>' +
       (API.demo ? '<div class="demo-banner"><b>โหมดเดโม</b> ข้อมูลตัวอย่างเก็บในเบราว์เซอร์นี้เท่านั้น · ไฟล์แนบจะหายเมื่อรีเฟรช <a data-act="reset">รีเซ็ตข้อมูลตัวอย่าง</a></div>' : '') +
-      '<div class="content" id="main">' + inner + '</div></div></div>';
+      '<main class="content" id="main">' + inner + '</main>' +
+      '<nav class="tabbar">' + tabs.map(function (t) {
+        var attr = t[0] ? 'href="' + t[0] + '"' : 'data-act="more" role="button"';
+        var on = t[0] ? active === t[0] : ['#/', '#/documents', '#/dars'].indexOf(active) < 0;
+        return '<a ' + attr + ' class="' + (on ? 'active' : '') + (t[1] === 'plus' ? ' tab-plus' : '') + '">' + icon(t[1]) + '<span>' + t[2] + '</span>' + (t[3] ? '<i class="dot">' + t[3] + '</i>' : '') + '</a>';
+      }).join('') + '</nav>' +
+      '<div class="more-sheet" id="more" hidden><div class="ms-panel"><div class="ms-head"><b>' + h(u.name) + '</b><span class="small muted">' + h(S.boot.roles[u.role] || u.role) + ' · ' + h(u.dept) + '</span></div>' +
+      nav.map(function (n) { return '<a href="' + n[0] + '" class="' + (active === n[0] ? 'active' : '') + '">' + icon(n[1]) + '<span>' + n[2] + '</span>' + (n[3] ? '<span class="count">' + n[3] + '</span>' : '') + '</a>'; }).join('') +
+      '<a data-act="pw">' + icon('key') + '<span>เปลี่ยนรหัสผ่าน</span></a><a data-act="logout">' + icon('out') + '<span>ออกจากระบบ</span></a></div></div></div>';
   }
   function bindShell() {
     $$('[data-act]').forEach(function (el) {
       var a = el.dataset.act;
-      if (a === 'logout') el.onclick = function () { call('logout').catch(function () { }); API.setToken(''); S.boot = null; location.hash = '#/'; render(); };
-      if (a === 'pw') el.onclick = passwordModal;
-      if (a === 'menu') el.onclick = function () { $('#sidebar').classList.toggle('open'); };
+      if (a === 'logout') el.onclick = function () { call('logout').catch(function () { }); API.setToken(''); S.boot = null; S.todoTab = S.todoQ = null; S.todoCount = 0; location.hash = '#/'; render(); };
+      if (a === 'pw') el.onclick = function () { $('#umenu').hidden = true; $('#more').hidden = true; passwordModal(); };
+      if (a === 'more') el.onclick = function (e) { e.stopPropagation(); var m = $('#more'); m.hidden = !m.hidden; };
+      if (a === 'usermenu') el.onclick = function (e) { e.stopPropagation(); var m = $('#umenu'); m.hidden = !m.hidden; };
       if (a === 'reset') el.onclick = function () { confirmBox('รีเซ็ตข้อมูลตัวอย่าง', 'ข้อมูลเดโมทั้งหมดจะกลับเป็นค่าเริ่มต้น', 'รีเซ็ต', function () { API.resetDemo(); S.boot = null; location.hash = '#/'; render(); return Promise.resolve(); }); };
     });
+    document.onclick = function (e) { var m = $('#umenu'); if (m) m.hidden = true; var s = $('#more'); if (s && !s.hidden && (e.target === s || e.target.closest('.ms-panel a'))) s.hidden = true; };
   }
   function loading() { return '<div class="loading"><span class="spin"></span>กำลังโหลด…</div>'; }
-  function refreshCounts() { return call('dashboard').then(function (d) { S.counts = d.counts; return d; }); }
+  function refreshCounts() { return call('dashboard').then(function (d) { S.counts = d.counts; S.todoCount = todoItems(d).filter(function (i) { return !i.wait; }).length; return d; }); }
 
   // ------------------------------------------------------------ login (แบบเดียวกับระบบ ATi Training)
   function loginCard(body) {
@@ -268,38 +290,100 @@
   }
 
   // ------------------------------------------------------------ dashboard
-  function pageDashboard(main) {
+  // ------------------------------------------------------------ งานของฉัน (Worklist / To-Do List) — หน้าแรก
+  function todoItems(d) {
+    var u = me(), out = [];
+    d.myActions.forEach(function (x) {
+      out.push({ kind: 'approve', no: x.darNo, date: x.requestDate, ref: x.docNo, title: x.title, who: x.requesterName, status: badge(L.darStatus, x.status),
+        sub: L.reqType[x.reqType] + ' · ' + (x.type || ''), btn: x.status === 'PENDING_REVIEW' ? 'ตรวจสอบ' : 'อนุมัติ', href: '#/dar/' + x.id });
+    });
+    d.myTraining.forEach(function (t) {
+      out.push({ kind: 'training', no: t.darNo, date: t.createdAt, ref: t.docNo, title: 'บันทึกการอบรมก่อนประกาศใช้ — แผนก ' + t.dept, who: '', status: badge(L.taskStatus, t.status),
+        sub: 'Rev. ' + t.rev, btn: 'บันทึกอบรม', href: '#/dar/' + t.darId });
+    });
+    d.overdue.concat(d.soon).filter(function (x) { return isAdmin() || x.owner === u.username; }).forEach(function (x) {
+      out.push({ kind: 'review', no: x.docNo, date: '', ref: '', title: x.title, who: userName(x.owner), status: dueBadge(x.nextReviewDate),
+        sub: 'Rev. ' + x.currentRev + ' · ครบรอบทบทวน', btn: 'ทบทวน', href: '#/doc/' + x.id });
+    });
+    if (isAdmin()) d.pendingRecall.forEach(function (x) {
+      out.push({ kind: 'recall', no: x.docNo + ' / ' + x.copyNo, date: x.issuedDate, ref: '', title: 'เรียกคืนสำเนา Rev. ' + x.rev + ' จากแผนก ' + x.dept, who: x.holder || '', status: '<span class="badge b-bad">รอเรียกคืน</span>',
+        sub: 'ควบคุมสำเนา', btn: 'เรียกคืน', href: '#/distribution' });
+    });
+    d.myOpen.forEach(function (x) {
+      out.push({ kind: 'mine', no: x.darNo, date: x.requestDate, ref: x.docNo, title: x.title, who: x.requesterName, status: badge(L.darStatus, x.status),
+        sub: L.reqType[x.reqType] + ' · รอผู้อื่นดำเนินการ', btn: 'ติดตาม', href: '#/dar/' + x.id, wait: true });
+    });
+    return out;
+  }
+  var TODO_TABS = [['all', 'ทั้งหมด'], ['approve', 'รอตรวจสอบ/อนุมัติ'], ['training', 'รออบรม'], ['review', 'ถึงรอบทบทวน'], ['recall', 'รอเรียกคืน'], ['mine', 'คำขอของฉัน']];
+  function pageTodo(main) {
     refreshCounts().then(function (d) {
-      var c = d.counts;
-      var kpi = function (v, l, cls, href) { return '<div class="kpi ' + cls + '" data-href="' + href + '"><div class="v">' + v + '</div><div class="l">' + l + '</div></div>'; };
+      var items = todoItems(d), tab = S.todoTab || 'all';
+      var cnt = function (k) { return k === 'all' ? items.filter(function (i) { return !i.wait; }).length : items.filter(function (i) { return i.kind === k; }).length; };
+      function draw() {
+        var q = (S.todoQ || '').toLowerCase();
+        var list = items.filter(function (i) { return (tab === 'all' || i.kind === tab) && (!q || (i.no + ' ' + i.ref + ' ' + i.title + ' ' + i.who).toLowerCase().indexOf(q) >= 0); });
+        $('#todo-list').innerHTML = list.length ? list.map(function (i) {
+          return '<div class="todo-card k-' + i.kind + '" data-href="' + h(i.href) + '">' +
+            '<div class="tc-top"><span class="mono tc-no">' + h(i.no) + '</span>' + (i.date ? '<span class="tc-date">' + fd(i.date) + '</span>' : '') + '<span class="tc-status">' + i.status + '</span></div>' +
+            '<div class="tc-title">' + (i.ref ? '<span class="mono">' + h(i.ref) + '</span> ' : '') + h(i.title) + '</div>' +
+            '<div class="tc-foot"><span class="small muted">' + h(i.sub) + (i.who ? ' · ผู้ขอ/ผู้รับผิดชอบ <b>' + h(i.who) + '</b>' : '') + '</span>' +
+            '<button class="btn ' + (i.wait ? '' : 'btn-go') + ' btn-sm">' + h(i.btn) + '</button></div></div>';
+        }).join('') : '<div class="todo-empty"><div class="big">✓</div>ไม่มีงานค้างในหมวดนี้</div>';
+        $$('#todo-list [data-href]').forEach(function (el) { el.onclick = function () { go(el.dataset.href); }; });
+      }
+      main.innerHTML = '<div class="page-head"><div><div class="crumbs">สวัสดี ' + h(me().name) + '</div><h1>Worklist / งานของฉัน <span class="count-pill">' + cnt('all') + '</span></h1></div>' +
+        '<div class="actions"><a class="btn btn-go" href="#/dar-new">+ ยื่นคำขอ (DAR)</a></div></div>' +
+        '<div class="mini-kpis">' +
+        [['เอกสารที่ใช้งาน', d.counts.active, '#/documents', ''], ['รอฉันดำเนินการ', cnt('all'), '#/', 'info'], ['เลยกำหนดทบทวน', d.counts.overdue, '#/reviews', d.counts.overdue ? 'bad' : ''], ['คำขอที่เปิดอยู่', d.counts.openDars, '#/dars', '']]
+          .map(function (k) { return '<a class="mk ' + k[3] + '" href="' + k[2] + '"><b>' + k[1] + '</b><span>' + k[0] + '</span></a>'; }).join('') + '</div>' +
+        '<div class="card todo-wrap"><div class="todo-tools"><div class="chips">' + TODO_TABS.filter(function (t) { return t[0] !== 'recall' || isAdmin(); }).map(function (t) {
+          var n = cnt(t[0]);
+          return '<button class="chip' + (tab === t[0] ? ' on' : '') + '" data-t="' + t[0] + '">' + t[1] + (n ? ' <i>' + n + '</i>' : '') + '</button>';
+        }).join('') + '</div><input id="todo-q" placeholder="ค้นหาเลขที่ / ชื่อเอกสาร…" value="' + h(S.todoQ || '') + '"></div><div id="todo-list"></div></div>';
+      $$('.chip', main).forEach(function (b) { b.onclick = function () { S.todoTab = tab = b.dataset.t; $$('.chip', main).forEach(function (x) { x.classList.toggle('on', x === b); }); draw(); }; });
+      $('#todo-q').oninput = function () { S.todoQ = this.value; draw(); };
+      draw();
+      updateNavCounts();
+    }).catch(fail(main));
+  }
+
+  // ------------------------------------------------------------ Analytic Dashboard
+  var PALETTE = ['#1e3a6e', '#1bbb11', '#f39c12', '#2e86de', '#e74c3c', '#8e44ad', '#16a085', '#7f8c8d'];
+  function donut(data, total, label) {
+    var keys = Object.keys(data).filter(function (k) { return data[k]; }), sum = keys.reduce(function (a, k) { return a + data[k]; }, 0) || 1, acc = 0, r = 52, C = 2 * Math.PI * r;
+    var segs = keys.map(function (k, i) {
+      var len = data[k] / sum * C, s = '<circle r="' + r + '" cx="70" cy="70" fill="none" stroke="' + PALETTE[i % PALETTE.length] + '" stroke-width="22" stroke-dasharray="' + len.toFixed(2) + ' ' + (C - len).toFixed(2) + '" stroke-dashoffset="' + (-acc).toFixed(2) + '" transform="rotate(-90 70 70)"><title>' + h(k) + ': ' + data[k] + '</title></circle>';
+      acc += len; return s;
+    }).join('');
+    return '<div class="donut"><svg viewBox="0 0 140 140" width="150" height="150"><circle r="' + r + '" cx="70" cy="70" fill="none" stroke="#eef1f6" stroke-width="22"/>' + segs +
+      '<text x="70" y="68" text-anchor="middle" class="dn-v">' + (total == null ? sum : total) + '</text><text x="70" y="86" text-anchor="middle" class="dn-l">' + h(label) + '</text></svg>' +
+      '<ul class="legend">' + keys.map(function (k, i) { return '<li><i style="background:' + PALETTE[i % PALETTE.length] + '"></i>' + h(k) + '<b>' + data[k] + '</b></li>'; }).join('') + '</ul></div>';
+  }
+  function pageDashboard(main) {
+    Promise.all([refreshCounts(), call('listDARs')]).then(function (r) {
+      var d = r[0], dars = r[1] || [], c = d.counts;
+      var byType = {}; Object.keys(d.byType).forEach(function (k) { byType[k + ' ' + (typeName(k) || '')] = d.byType[k]; });
+      var byStatus = {}; dars.forEach(function (x) { var l = (L.darStatus[x.status] || [x.status])[0]; byStatus[l] = (byStatus[l] || 0) + 1; });
+      var review = { 'เลยกำหนด': c.overdue }; review['ภายใน ' + S.boot.remindDays + ' วัน'] = c.soon; review['ปกติ'] = Math.max(0, c.active - c.overdue - c.soon);
       var maxDept = Math.max.apply(null, [1].concat(Object.keys(d.byDept).map(function (k) { return d.byDept[k]; })));
-      main.innerHTML = '<div class="page-head"><div><div class="crumbs">สวัสดี ' + h(me().name) + '</div><h1>ภาพรวมระบบควบคุมเอกสาร</h1></div>' +
-        '<div class="actions"><a class="btn btn-primary" href="#/dar-new">+ ยื่นคำขอ (DAR)</a></div></div>' +
-        '<div class="kpis">' + kpi(c.active, 'เอกสารที่ใช้งาน', 'k-ok', '#/documents') + kpi(c.myActions, 'งานรอฉันดำเนินการ', c.myActions ? 'k-info' : '', '#/dars') +
-        kpi(c.overdue, 'เลยกำหนดทบทวน', c.overdue ? 'k-bad' : '', '#/reviews') + kpi(c.soon, 'ถึงรอบทบทวนใน ' + S.boot.remindDays + ' วัน', c.soon ? 'k-warn' : '', '#/reviews') +
+      var kpi = function (v, l, cls, href) { return '<div class="kpi ' + cls + '" data-href="' + href + '"><div class="v">' + v + '</div><div class="l">' + l + '</div></div>'; };
+      main.innerHTML = '<div class="page-head"><div><div class="crumbs">Analytic Dashboard</div><h1>สรุปภาพรวมระบบเอกสาร</h1></div><div class="actions"><button class="btn" onclick="window.print()">พิมพ์</button></div></div>' +
+        '<div class="kpis">' + kpi(c.active, 'เอกสารที่ใช้งาน', 'k-ok', '#/documents') + kpi(c.openDars, 'คำขอที่เปิดอยู่', c.openDars ? 'k-info' : '', '#/dars') +
+        kpi(c.pendingTraining, 'รออบรมก่อนประกาศใช้', c.pendingTraining ? 'k-warn' : '', '#/dars') + kpi(c.overdue, 'เลยกำหนดทบทวน', c.overdue ? 'k-bad' : '', '#/reviews') +
         kpi(c.pendingRecall, 'สำเนารอเรียกคืน', c.pendingRecall ? 'k-bad' : '', '#/distribution') + kpi(c.retentionDue, 'ครบอายุจัดเก็บ', c.retentionDue ? 'k-warn' : '', '#/reviews') + '</div>' +
-        '<div class="grid g3"><div>' +
-        '<div class="card"><div class="card-head"><h2>งานรอฉันดำเนินการ</h2><a href="#/dars">ดูทั้งหมด</a></div>' +
-        (d.myActions.length ? d.myActions.map(darItem).join('') : '<div class="empty">ไม่มีคำขอรอคุณดำเนินการ</div>') + '</div>' +
-        (d.myTraining.length ? '<div class="card"><div class="card-head"><h2>อบรมก่อนประกาศใช้ — รอบันทึก</h2></div>' + d.myTraining.map(function (t) {
-          return '<div class="list-item" data-href="#/dar/' + h(t.darId) + '"><div><span class="mono">' + h(t.docNo) + '</span> ' + rev(t.rev) + '<div class="small muted">แผนก ' + h(t.dept) + ' · ' + h(t.darNo) + '</div></div><div>' + badge(L.taskStatus, t.status) + '</div></div>';
-        }).join('') + '</div>' : '') +
-        '<div class="card"><div class="card-head"><h2>คำขอของฉันที่ยังไม่ปิด</h2></div>' +
-        (d.myOpen.length ? d.myOpen.map(darItem).join('') : '<div class="empty">ไม่มีคำขอค้าง</div>') + '</div>' +
-        '<div class="card"><div class="card-head"><h2>ถึงรอบทบทวน</h2><a href="#/reviews">ดูทั้งหมด</a></div>' +
-        (d.overdue.concat(d.soon).slice(0, 8).map(function (x) {
-          return '<div class="list-item" data-href="#/doc/' + h(x.id) + '"><div><span class="mono">' + h(x.docNo) + '</span> ' + rev(x.currentRev) + '<div class="small muted">' + h(x.title) + '</div></div><div class="nowrap">' + dueBadge(x.nextReviewDate) + '</div></div>';
-        }).join('') || '<div class="empty">ไม่มีเอกสารถึงรอบทบทวน</div>') + '</div>' +
-        '</div><div>' +
-        '<div class="card"><div class="card-head"><h2>เอกสารแยกตามแผนก</h2></div><div class="card-body">' +
+        '<div class="dash-grid">' +
+        '<div class="card"><div class="card-head"><h2>เอกสารตามประเภท</h2></div><div class="card-body">' + donut(byType, c.active, 'ฉบับ') + '</div></div>' +
+        '<div class="card"><div class="card-head"><h2>สถานะคำขอ (DAR)</h2></div><div class="card-body">' + (dars.length ? donut(byStatus, dars.length, 'คำขอ') : '<div class="empty">ยังไม่มีคำขอ</div>') + '</div></div>' +
+        '<div class="card"><div class="card-head"><h2>รอบทบทวนเอกสาร</h2></div><div class="card-body">' + donut(review, c.active, 'ฉบับ') + '</div></div>' +
+        '</div><div class="grid g3" style="margin-top:16px"><div class="card"><div class="card-head"><h2>เอกสารแยกตามแผนก</h2></div><div class="card-body">' +
         Object.keys(d.byDept).sort().map(function (k) {
           return '<div class="bar-row"><span>' + h(k) + ' <span class="muted small">' + h(deptName(k)) + '</span></span><div class="bar"><i style="width:' + (d.byDept[k] / maxDept * 100) + '%"></i></div><span class="right mono">' + d.byDept[k] + '</span></div>';
         }).join('') + '</div></div>' +
         '<div class="card"><div class="card-head"><h2>ความเคลื่อนไหวล่าสุด</h2></div>' +
         (d.recent.map(function (l) {
           return '<div class="list-item" style="cursor:default"><div><div>' + h(L.action[l.action] || l.action) + ' <span class="mono small">' + h(l.ref) + '</span></div><div class="small muted">' + h(userName(l.user)) + ' · ' + fdt(l.ts) + '</div></div></div>';
-        }).join('') || '<div class="empty">ยังไม่มีข้อมูล</div>') + '</div>' +
-        '</div></div>';
+        }).join('') || '<div class="empty">ยังไม่มีข้อมูล</div>') + '</div></div>';
       $$('[data-href]', main).forEach(function (el) { el.onclick = function () { go(el.dataset.href); }; });
       updateNavCounts();
     }).catch(fail(main));
@@ -310,7 +394,7 @@
   }
   function updateNavCounts() {
     var c = S.counts || {};
-    var map = { '#/dars': c.myActions, '#/distribution': isAdmin() ? c.pendingRecall : 0, '#/reviews': c.overdue };
+    var map = { '#/': S.todoCount || 0, '#/reviews': c.overdue };
     $$('.nav a').forEach(function (a) {
       var v = map[a.getAttribute('href')], el = $('.count', a);
       if (v === undefined) return;
@@ -325,7 +409,7 @@
     main.innerHTML = '<div class="page-head"><div><div class="crumbs">Master List</div><h1>ทะเบียนเอกสาร</h1></div><div class="actions">' +
       '<button class="btn" data-a="csv">ส่งออก CSV</button><button class="btn" data-a="print">พิมพ์</button>' +
       (isAdmin() ? '<button class="btn" data-a="reg">+ ลงทะเบียนเอกสารเดิม</button>' : '') +
-      '<a class="btn btn-primary" href="#/dar-new">+ ขอออกเอกสารใหม่</a></div></div>' +
+      '<a class="btn btn-go" href="#/dar-new">+ ขอออกเอกสารใหม่</a></div></div>' +
       '<div class="print-only"><h2>' + h(CFG.COMPANY_TH) + '</h2><p>ทะเบียนเอกสาร (Master List) — พิมพ์วันที่ ' + fd(today()) + '</p></div>' +
       '<div class="card"><div class="filters"><input type="search" id="fq" placeholder="ค้นหารหัส / ชื่อเอกสาร…" value="' + h(S.docFilter.q) + '">' +
       '<select id="fd">' + deptOpts(S.docFilter.dept, 'ทุกแผนก') + '</select><select id="ft">' + typeOpts(S.docFilter.type, 'ทุกประเภท') + '</select>' +
@@ -398,7 +482,7 @@
         '<h1><span class="mono">' + h(d.docNo) + '</span> ' + rev(d.currentRev) + ' ' + badge(L.docStatus, d.status) + '</h1><div style="margin-top:4px;font-size:16px">' + h(d.title) + '</div></div>' +
         '<div class="actions">' +
         (p.canMarkReviewed ? '<button class="btn" data-a="reviewed">✓ ยืนยันทบทวนแล้ว</button>' : '') +
-        (p.canRequest ? '<a class="btn" href="#/dar-new?type=CANCEL&doc=' + h(d.id) + '">ขอยกเลิก</a><a class="btn btn-primary" href="#/dar-new?type=REVISE&doc=' + h(d.id) + '">ขอแก้ไขเอกสาร</a>' : '') +
+        (p.canRequest ? '<a class="btn" href="#/dar-new?type=CANCEL&doc=' + h(d.id) + '">ขอยกเลิก</a><a class="btn btn-go" href="#/dar-new?type=REVISE&doc=' + h(d.id) + '">ขอแก้ไขเอกสาร</a>' : '') +
         '</div></div>' +
         '<div class="grid g3"><div class="card"><div class="card-head"><h2>ข้อมูลเอกสาร</h2>' + (p.isAdmin ? '<button class="btn btn-sm" data-a="edit">แก้ไขข้อมูล</button>' : '') + '</div><div class="card-body"><dl class="kv">' +
         '<dt>ประเภท</dt><dd>' + h(d.type) + ' — ' + h(typeName(d.type)) + '</dd><dt>แผนกเจ้าของ</dt><dd>' + h(d.dept) + ' — ' + h(deptName(d.dept)) + '</dd>' +
@@ -496,7 +580,7 @@
   // ------------------------------------------------------------ DAR list
   function pageDars(main) {
     var tabs = [['mine-action', 'รอฉันดำเนินการ'], ['open', 'กำลังดำเนินการ'], ['mine', 'คำขอของฉัน'], ['all', 'ทั้งหมด']];
-    main.innerHTML = '<div class="page-head"><div><div class="crumbs">Document Action Request</div><h1>คำขอดำเนินการเอกสาร (DAR)</h1></div><div class="actions"><a class="btn btn-primary" href="#/dar-new">+ ยื่นคำขอ</a></div></div>' +
+    main.innerHTML = '<div class="page-head"><div><div class="crumbs">Document Action Request</div><h1>คำขอดำเนินการเอกสาร (DAR)</h1></div><div class="actions"><a class="btn btn-go" href="#/dar-new">+ ยื่นคำขอ</a></div></div>' +
       '<div class="card"><div class="filters"><div class="seg">' + tabs.map(function (t) { return '<button data-t="' + t[0] + '" class="' + (S.darTab === t[0] ? 'on' : '') + '">' + t[1] + '</button>'; }).join('') + '</div></div><div class="table-wrap" id="dl">' + loading() + '</div></div>';
     var list = [];
     var draw = function () {
@@ -582,7 +666,7 @@
           (!isRev && d.reqType !== 'CANCEL' ? '<div class="field" style="margin-bottom:10px"><label>อบรมก่อนประกาศใช้</label><select id="trq"><option value="Y"' + (d.trainingRequired !== 'N' ? ' selected' : '') + '>ต้องอบรมทุกแผนกที่ได้รับสำเนาก่อน</option><option value="N"' + (d.trainingRequired === 'N' ? ' selected' : '') + '>ไม่ต้องอบรม — ประกาศใช้ทันที</option></select></div>' : '') +
           '<div class="field"><label>ความเห็น</label><textarea id="cm" placeholder="' + (isRev ? 'ความเห็นการตรวจสอบ' : 'ความเห็นผู้อนุมัติ') + ' (จำเป็นเมื่อไม่อนุมัติ)"></textarea></div>' +
           '<div class="actions" style="margin-top:12px;justify-content:flex-end"><button class="btn btn-bad" data-d="reject">' + (isRev ? 'ส่งกลับ / ไม่ผ่าน' : 'ไม่อนุมัติ') + '</button>' +
-          '<button class="btn btn-ok" data-d="approve">' + (isRev ? 'ตรวจสอบผ่าน ส่งอนุมัติ' : 'อนุมัติและประกาศใช้') + '</button></div></div></div>';
+          '<button class="btn btn-go" data-d="approve">' + (isRev ? 'ตรวจสอบผ่าน ส่งอนุมัติ' : 'อนุมัติและประกาศใช้') + '</button></div></div></div>';
       }
       main.innerHTML = '<div class="page-head"><div><div class="crumbs"><a href="#/dars">คำขอ (DAR)</a> / ' + h(d.darNo) + '</div><h1><span class="mono">' + h(d.darNo) + '</span> ' + badge(L.darStatus, st) + '</h1>' +
         '<div style="margin-top:4px">' + h(L.reqType[d.reqType]) + '</div></div>' + (d.docId ? '<div class="actions"><a class="btn" href="#/doc/' + h(d.docId) + '">ดูเอกสาร ' + h(d.docNo) + '</a></div>' : '') + '</div>' +
@@ -836,7 +920,8 @@
 
   // ------------------------------------------------------------ router
   var routes = [
-    [/^#?\/?$/, '#/', pageDashboard],
+    [/^#?\/?$/, '#/', pageTodo],
+    [/^#\/dashboard$/, '#/dashboard', pageDashboard],
     [/^#\/documents$/, '#/documents', pageDocuments],
     [/^#\/doc\/(.+)$/, '#/documents', pageDoc],
     [/^#\/dars$/, '#/dars', pageDars],
