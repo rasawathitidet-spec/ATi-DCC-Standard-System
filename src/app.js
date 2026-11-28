@@ -201,6 +201,7 @@
   function renderLogin() {
     app.innerHTML = '<div class="login-wrap"><div class="login"><div class="mark">ATi <span>DCC</span></div>' +
       '<div class="muted">ATi-DCC &amp; Standard System · ระบบควบคุมเอกสาร</div><div class="small muted" style="margin-top:2px">' + h(CFG.COMPANY_TH || '') + '</div>' +
+      (!API.demo && !CFG.API_URL ? '<div class="alert alert-bad" style="margin:14px 0 4px;text-align:left"><b>ระบบยังไม่ได้เชื่อมฐานข้อมูล</b><br>ยังไม่ได้ตั้งค่า GAS_URL (URL ของ Google Apps Script) ใน Vercel จึงเข้าสู่ระบบไม่ได้ — ผู้ดูแลระบบทำตาม docs/DEPLOY.md ข้อ 1–2</div>' : '') +
       '<form id="lf"><div class="field"><label>รหัสพนักงาน</label><input name="empCode" autocomplete="username" required autofocus></div>' +
       '<div class="field"><label>PIN</label><input name="pin" type="password" inputmode="numeric" autocomplete="current-password" required></div>' +
       '<button class="btn btn-primary" style="justify-content:center">เข้าสู่ระบบ</button></form>' +
