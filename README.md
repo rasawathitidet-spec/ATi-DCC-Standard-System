@@ -3,13 +3,10 @@
 ระบบควบคุมเอกสาร (ISO 9001 ข้อ 7.5) ของ บริษัท อุตสาหกรรม หลอด อลูมิเนียม จำกัด — Phase 1 ของระบบมาตรฐาน (DCC → CAR/Audit → Risk/KPI/MOC → Management Review)
 
 ```
-GitHub (โค้ด) ──push main──▶ Cloud Build ──▶ Cloud Run (หน้าเว็บ + API, Node.js)
-                                                   │  service account
-                                   ┌───────────────┴───────────────┐
-                            Google Sheets (ฐานข้อมูล)      Shared Drive (ไฟล์เอกสาร)
+GitHub (โค้ด) ──push main──▶ Vercel (หน้าเว็บ) ──fetch──▶ Google Apps Script (API) ──▶ Google Sheets + Drive
 ```
 
-- **ติดตั้งบน Google Cloud:** [docs/DEPLOY.md](docs/DEPLOY.md)
+- **ติดตั้ง:** [docs/DEPLOY.md](docs/DEPLOY.md)
 - **เดโม (ข้อมูลตัวอย่างในเบราว์เซอร์):** https://claude.ai/artifact/RSu7QnrUfsGha1NsheHV8G
 
 ## ความสามารถ Phase 1
@@ -21,37 +18,29 @@ GitHub (โค้ด) ──push main──▶ Cloud Build ──▶ Cloud Run (
 | ชั้นความลับ | A ลับมาก · B ใช้ภายใน · C เปิดเผย — เปิดไฟล์ผ่านระบบพร้อมตรวจสิทธิ์ทุกครั้ง |
 | อบรมก่อนประกาศใช้ | หลังอนุมัติ รอทุกแผนกบันทึกการอบรม แล้วประกาศใช้และแจกจ่ายเอง |
 | สำเนา | สัญลักษณ์ผู้ถือ ●, ◐, - · Controlled / Uncontrolled · เรียกคืนเมื่อออก Rev. ใหม่ |
-| นำเข้าทะเบียนเดิม | แท็บ `Import_MasterList` ในไฟล์ Core → ตั้งค่าระบบ > นำเข้าทะเบียนเดิม (รับวันที่ พ.ศ.) |
-| ความปลอดภัย | รหัสพนักงาน + PIN · PIN ผิด 5 ครั้งล็อก 15 นาที · Audit Log · สำรองข้อมูลทุกคืน |
+| นำเข้าทะเบียนเดิม | แท็บ `Import_MasterList` → ตั้งค่าระบบ > นำเข้าทะเบียนเดิม (รับวันที่ พ.ศ.) |
+| ความปลอดภัย | รหัสพนักงาน + PIN · PIN ผิด 5 ครั้งล็อก 15 นาที · Audit Log · สำรองข้อมูลทุกคืน (เก็บ 30 วัน) |
 
 ## โครงสร้างโค้ด
 
 ```
-src/core.js        ตรรกะทั้งหมด (ใช้ร่วมกันทั้งเซิร์ฟเวอร์และเดโม) — ไม่ผูกกับที่เก็บข้อมูล
+src/core.js        ตรรกะทั้งหมด — ใช้ร่วมกันในหน้าเว็บ, เดโม และ Apps Script (เป็น Core.gs)
 src/app.js         หน้าเว็บ (Single Page App, ไม่มี framework)
-src/api.js         เรียก /api (หรือ adapter เดโม)
+src/api.js         เรียก Apps Script (GAS_URL) หรือ adapter เดโม
 src/demo-db.js     ข้อมูลตัวอย่างสำหรับเดโม
-server/index.js    จุดเริ่มบน Cloud Run (อ่าน Environment variables)
-server/app.js      Express: หน้าเว็บ, POST /api, POST /tasks/daily|nightly
-server/store.js    โหลด Sheets ขึ้นหน่วยความจำ, เขียนกลับแบบ batch (RAW), ไฟล์บน Drive, งานตั้งเวลา
-server/google.js   ตัวเชื่อม Google Sheets/Drive API
-server/mailer.js   อีเมลผ่าน SMTP ของ Gmail
-build.js           สร้าง dist/web/index.html และ dist/demo/index.html
+gas/Db.gs          ตัวเชื่อม Google Sheets (ทุกค่าเป็นข้อความ, cache ตารางเล็ก)
+gas/Code.gs        doPost (API), LockService, ล็อก PIN ผิด, นำเข้าทะเบียน
+gas/Setup.gs       setup / importMasterList / resetAdminPin
+gas/Triggers.gs    เตือนทุกเช้า 07:00, สำรองข้อมูลทุกคืน 01:00
+build.js           → dist/web (Vercel), dist/demo, dist/apps-script
+vercel.json        build + security headers
 ```
 
-## พัฒนาบนเครื่อง
+## พัฒนา / ทดสอบ
 
 ```bash
-npm install
-npm test            # ทดสอบตรรกะ + เซิร์ฟเวอร์ (Google จำลอง)
-npm run dev         # http://localhost:8080 — ใช้ Sheets/Drive จำลอง, ล็อกอิน admin / 123456
+npm test                                   # ตรรกะ 12 ข้อ + Apps Script บน Google จำลอง 9 ข้อ (ไม่มี dependency)
+GAS_URL=https://script.google.com/macros/s/<id>/exec node build.js   # สร้างหน้าเว็บที่ชี้ไป Apps Script จริง
+open dist/demo/index.html                   # เดโม (ล็อกอินด้วยบัญชีทดลอง PIN 1234)
+python3 test/ui_check.py                    # ทดสอบหน้าจอด้วย Playwright (ต้องมี Chrome)
 ```
-
-ทดสอบหน้าจอด้วย Playwright (ต้องมี Chrome): `python3 test/ui_check.py` (ใช้หน้าเดโม)
-
-## หลักการสำคัญ
-
-- Cloud Run ต้องตั้ง **max instances = 1** — เซิร์ฟเวอร์เป็นผู้เขียน Google Sheets รายเดียว คำขอที่เขียนข้อมูลทำทีละคำขอ
-- ทุกค่าบันทึกเป็นข้อความ (`valueInputOption: RAW`) — Rev. `00` ไม่กลายเป็น `0` และข้อความที่ขึ้นต้นด้วย `=` ไม่กลายเป็นสูตร
-- ถ้าบันทึกลง Sheets ไม่สำเร็จ ระบบโหลดข้อมูลจาก Sheets ใหม่และลบไฟล์ที่อัปโหลดค้าง — Sheets คือข้อมูลจริงเสมอ
-- ฐานข้อมูลใหญ่ขึ้นจนช้า: เปลี่ยนเฉพาะ `server/store.js` ไปใช้ Cloud SQL ได้ โดย `src/core.js` และหน้าเว็บไม่ต้องแก้

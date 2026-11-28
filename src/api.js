@@ -1,4 +1,4 @@
-/** ATi-DCC — API client: เรียกเซิร์ฟเวอร์ Cloud Run (/api) หรือ adapter เดโม */
+/** ATi-DCC — API client: เรียก Google Apps Script (cfg.API_URL) หรือ adapter เดโม */
 var API = (function () {
   'use strict';
   var cfg = window.DCC_CONFIG || {};
@@ -20,8 +20,11 @@ var API = (function () {
         setTimeout(function () { resolve(JSON.parse(JSON.stringify(DCC.handle(req, mockDb)))); }, 80);
       });
     }
-    return fetch('api', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req), credentials: 'same-origin'
+    if (!cfg.API_URL) return Promise.resolve({ ok: false, error: 'ยังไม่ได้ตั้ง GAS_URL (URL ของ Apps Script) ใน Vercel — ดู docs/DEPLOY.md' });
+    return fetch(cfg.API_URL, {
+      method: 'POST', redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // text/plain = ไม่มี CORS preflight กับ Apps Script
+      body: JSON.stringify(req)
     }).then(function (r) {
       if (!r.ok) throw new Error('เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ (' + r.status + ')');
       return r.json();
